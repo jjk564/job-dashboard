@@ -56,7 +56,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({ onJobsScored }) 
     }
   };
 
-  const handleProfileChange = (key: keyof Profile, value: string) => {
+  const handleProfileChange = (key: keyof Profile, value: string | boolean) => {
     if (!profile) return;
     setProfile({ ...profile, [key]: value });
   };
@@ -79,6 +79,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({ onJobsScored }) 
       (profile.work_authorization || '') !== (initialProfile.work_authorization || '') ||
       (profile.desired_salary || '') !== (initialProfile.desired_salary || '') ||
       (profile.notice_period || '') !== (initialProfile.notice_period || '') ||
+      Boolean(profile.willing_to_relocate) !== Boolean(initialProfile.willing_to_relocate) ||
       (profile.master_resume_text || '') !== (initialProfile.master_resume_text || '')
     );
   }, [profile, initialProfile]);
@@ -330,6 +331,18 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({ onJobsScored }) 
                   onChange={(e) => handleProfileChange('notice_period', e.target.value)}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-400 block mb-1">Willing to Relocate (ATS Autofill)</label>
+                <select
+                  value={profile.willing_to_relocate ? 'yes' : 'no'}
+                  onChange={(e) => handleProfileChange('willing_to_relocate', e.target.value === 'yes')}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  <option value="no">No — Not willing to relocate</option>
+                  <option value="yes">Yes — Open to relocating</option>
+                </select>
               </div>
             </div>
           </div>

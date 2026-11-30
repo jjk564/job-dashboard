@@ -146,6 +146,7 @@ class Profile(Base):
     work_authorization = Column(String(255), default="Authorized to work in the US without sponsorship")
     desired_salary = Column(String(100), default="")
     notice_period = Column(String(100), default="Immediate / 2 weeks")
+    willing_to_relocate = Column(Boolean, default=False)
     master_resume_text = Column(Text, default="")
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -167,6 +168,7 @@ class Profile(Base):
             "work_authorization": self.work_authorization,
             "desired_salary": self.desired_salary,
             "notice_period": self.notice_period,
+            "willing_to_relocate": bool(self.willing_to_relocate),
             "master_resume_text": self.master_resume_text,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

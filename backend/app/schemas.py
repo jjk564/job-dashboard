@@ -164,6 +164,7 @@ class ProfileBase(BaseModel):
     work_authorization: Optional[str] = "Authorized to work in the US without sponsorship"
     desired_salary: Optional[str] = ""
     notice_period: Optional[str] = "Immediate / 2 weeks"
+    willing_to_relocate: Optional[bool] = False
     master_resume_text: Optional[str] = ""
 
 class ProfileUpdate(ProfileBase):

@@ -192,6 +192,7 @@ export interface Profile {
   work_authorization: string;
   desired_salary: string;
   notice_period: string;
+  willing_to_relocate?: boolean;
   master_resume_text: string;
   updated_at?: string;
 }

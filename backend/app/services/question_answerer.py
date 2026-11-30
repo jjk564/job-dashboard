@@ -699,8 +699,22 @@ def answer_single_question(
             "category": "location",
             "confidence": "high",
         }
+    if any(k in q for k in ("relocat", "willing to move", "open to moving", "willing to move to")):
+        willing_relocate = bool(profile_data.get("willing_to_relocate", False))
+        if willing_relocate:
+            opt = _match_option(options, ["yes", "open", "willing"])
+            ans = opt or "Yes"
+        else:
+            opt = _match_option(options, ["no", "not willing", "unable", "decline", "prefer not"])
+            ans = opt or "No"
+        return {
+            "question": q_raw,
+            "answer": ans,
+            "category": "location",
+            "confidence": "high",
+        }
     if any(k in q for k in (
-        "relocat", "willing to move", "commute to", "work on-site", "work onsite",
+        "commute to", "work on-site", "work onsite",
         "work in the office", "days a week", "in-office", "in office", "residing in",
         "hybrid schedule", "workplace arrangement", "work arrangement", "remote / hybrid",
     )):
@@ -708,7 +722,7 @@ def answer_single_question(
         opt = _match_option(options, ["yes", "open", "willing"])
         return {
             "question": q_raw,
-            "answer": opt or ("Yes" if wp in ("remote", "hybrid") or options is not None or "?" in q_raw else "Yes, open to relocation / hybrid schedule"),
+            "answer": opt or ("Yes" if wp in ("remote", "hybrid") or options is not None or "?" in q_raw else "Yes, open to hybrid / local commute"),
             "category": "location",
             "confidence": "high",
         }

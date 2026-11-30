@@ -82,5 +82,7 @@ async def init_db():
             await conn.execute(text("ALTER TABLE profiles ADD COLUMN zip_code VARCHAR(30) DEFAULT ''"))
         if "current_company" not in p_cols:
             await conn.execute(text("ALTER TABLE profiles ADD COLUMN current_company VARCHAR(255) DEFAULT ''"))
+        if "willing_to_relocate" not in p_cols:
+            await conn.execute(text("ALTER TABLE profiles ADD COLUMN willing_to_relocate BOOLEAN DEFAULT 0"))
         # Migrate any legacy 'WISHLIST' status jobs to 'TO_APPLY'
         await conn.execute(text("UPDATE jobs SET status = 'TO_APPLY' WHERE status = 'WISHLIST'"))

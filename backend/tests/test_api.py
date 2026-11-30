@@ -1359,6 +1359,25 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
     ant_out = await asyncio.to_thread(_run_ant_design_form)
     assert ant_out == {"source": "Indeed", "env": "Any of these"}
 
+    # 4. Verify willing_to_relocate profile toggle controls relocation dropdowns & checkboxes
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        p_no = (await ac.put("/api/profile", json={"willing_to_relocate": False})).json()
+        assert p_no["willing_to_relocate"] is False
+        assert answer_single_question(
+            "If you do not already live in the Central MO general area, are you willing to relocate?",
+            job, p_no, ["Python"], options=["Yes", "No", "I already live in the area"], field_type="combobox",
+        )["answer"] == "No"
+        assert answer_single_question(
+            "Willing to relocate", job, p_no, ["Python"], options=["Yes", "No"], field_type="checkbox",
+        )["answer"] == "No"
+
+        p_yes = (await ac.put("/api/profile", json={"willing_to_relocate": True})).json()
+        assert p_yes["willing_to_relocate"] is True
+        assert answer_single_question(
+            "If you do not already live in the Central MO general area, are you willing to relocate?",
+            job, p_yes, ["Python"], options=["Yes", "No", "I already live in the area"], field_type="combobox",
+        )["answer"] == "Yes"
+
 
 
 
