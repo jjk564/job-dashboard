@@ -501,7 +501,8 @@
     let resumeInput = null;
     let coverInput = null;
     const hasCoverTextarea = Boolean(
-      querySelectorAllDeep('textarea').find((ta) => {
+      querySelectorAllDeep('textarea', scopeRoot).find((ta) => {
+        if (!isVisible(ta)) return false;
         const sig = `${ta.id} ${ta.name} ${ta.placeholder} ${extractLabel(ta)}`.toLowerCase();
         return sig.includes('cover') || sig.includes('hiring team') || sig.includes('message to');
       })
@@ -509,10 +510,15 @@
 
     for (const inp of fileInputs) {
       const host = getShadowHost(inp);
-      const container = closestDeep(inp, '.ant-form-item, fieldset, section, div, spl-dropzone, spl-file-picker');
-      const ctx = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${(container?.innerText || container?.textContent || '').slice(0, 220)}`.toLowerCase();
+      // Prefer semantic field containers (e.g. .ant-form-item, fieldset) BEFORE generic inner <div> wrappers
+      const container =
+        closestDeep(inp, '.ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker') ||
+        closestDeep(inp, 'section, li, tr') ||
+        closestDeep(inp, 'div');
+      const fileLbl = extractLabel(inp);
+      const ctx = `${fileLbl} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${(container?.innerText || container?.textContent || '').slice(0, 260)}`.toLowerCase();
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
-      if ((ctx.includes('cover letter') || ctx.includes('cover_letter')) && !hasCoverTextarea && !coverInput) {
+      if ((ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx)) && !hasCoverTextarea && !coverInput) {
         coverInput = inp;
       } else if ((ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
         resumeInput = inp;

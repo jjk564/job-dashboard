@@ -1263,6 +1263,18 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
     def _run_ant_design_form():
         ant_html = """<!doctype html><html><body>
         <form id="ant-form">
+          <div class="ant-form-item" data-file="resume">
+            <div class="ant-row ant-form-item-row">
+              <div class="ant-col ant-form-item-label"><label>Resume/CV</label></div>
+              <div class="ant-col ant-form-item-control"><div class="ant-upload">UPLOAD<input type="file" accept=".pdf" /></div></div>
+            </div>
+          </div>
+          <div class="ant-form-item" data-file="cover">
+            <div class="ant-row ant-form-item-row">
+              <div class="ant-col ant-form-item-label"><label>Cover Letter</label></div>
+              <div class="ant-col ant-form-item-control"><div class="ant-upload">UPLOAD<input type="file" accept=".pdf" /></div></div>
+            </div>
+          </div>
           <div class="ant-form-item">
             <div class="ant-row ant-form-item-row">
               <div class="ant-col ant-form-item-label"><label class="ant-form-item-required">How did you hear about this job?</label></div>
@@ -1331,7 +1343,16 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
 
             def handle_msg(msg):
                 if msg["type"] == "GET_ACTIVE_AUTOFILL":
-                    return {"ok": True, "data": {"matched": True, "job": job, "queue": {"is_speed_run": False, "index": 0, "total": 1}}}
+                    return {"ok": True, "data": {"matched": True, "job": {
+                        **job,
+                        "resume_pdf_url": "/fake/resume.pdf",
+                        "cover_letter_pdf_url": "/fake/cover.pdf",
+                        "resume_filename": "Resume.pdf",
+                        "cover_letter_filename": "Cover_Letter.pdf",
+                    }, "queue": {"is_speed_run": False, "index": 0, "total": 1}}}
+                if msg["type"] == "FETCH_PDF":
+                    import base64
+                    return {"ok": True, "base64": base64.b64encode(b"%PDF-1.4\n%%EOF").decode()}
                 if msg["type"] == "ANSWER_FIELDS":
                     out = []
                     for f in msg["payload"]["fields"]:
@@ -1352,12 +1373,14 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             res = page.evaluate("""() => ({
                 source: document.querySelector('[data-key="source"] .ant-select-selection-item')?.innerText || '',
                 env: document.querySelector('[data-key="env"] .ant-select-selection-item')?.innerText || '',
+                resumeFile: document.querySelector('[data-file="resume"] input[type="file"]').files[0]?.name || '',
+                coverFile: document.querySelector('[data-file="cover"] input[type="file"]').files[0]?.name || '',
             })""")
             b.close()
             return res
 
     ant_out = await asyncio.to_thread(_run_ant_design_form)
-    assert ant_out == {"source": "Indeed", "env": "Any of these"}
+    assert ant_out == {"source": "Indeed", "env": "Any of these", "resumeFile": "Resume.pdf", "coverFile": "Cover_Letter.pdf"}
 
     # 4. Verify willing_to_relocate profile toggle controls relocation dropdowns & checkboxes
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
