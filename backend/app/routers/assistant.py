@@ -660,6 +660,21 @@ def _urls_roughly_match(tab_url: str, job_url: str, company: str = "") -> bool:
             if company_slug and len(company_slug) >= 4 and company_slug in re.sub(r"[^a-z0-9]", "", host_t + pt.path):
                 return True
 
+        # Embedded Greenhouse iframe: https://job-boards.greenhouse.io/embed/job_app?for=databricks&...&token=8829033002
+        # matches https://www.databricks.com/.../ai-automation-engineer-8829033002?gh_jid=8829033002
+        if "greenhouse.io" in host_t and "/embed/" in pt.path:
+            m_tok = re.search(r"(?:^|&)token=(\d{5,})", pt.query)
+            if m_tok:
+                tok = m_tok.group(1)
+                if tok in j:
+                    return True
+            m_for = re.search(r"(?:^|&)for=([a-z0-9_-]+)", pt.query)
+            company_slug = re.sub(r"[^a-z0-9]", "", (company or "").lower())
+            if m_for and company_slug and len(company_slug) >= 3:
+                for_slug = re.sub(r"[^a-z0-9]", "", m_for.group(1))
+                if for_slug == company_slug or company_slug in for_slug:
+                    return True
+
         same_host = bool(host_t and host_j and host_t == host_j)
         # SmartRecruiters redirects between jobs.smartrecruiters.com and smartr.me
         sr_pair = (

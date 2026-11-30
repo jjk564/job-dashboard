@@ -1222,11 +1222,16 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
     from app.routers.assistant import _urls_roughly_match
     from app.services.question_answerer import answer_single_question
 
-    # 1. grnh.se shortlink matches redirected custom company career URL with gh_src=<code>
+    # 1. grnh.se shortlink & embedded Greenhouse iframe URL matching
     assert _urls_roughly_match(
         "https://www.equipmentshare.com/careers/openings/8319404/junior-ecommerce?gh_jid=8319404&gh_src=75cdm8sd1us",
         "https://grnh.se/75cdm8sd1us",
         "EquipmentShare",
+    ) is True
+    assert _urls_roughly_match(
+        "https://job-boards.greenhouse.io/embed/job_app?for=databricks&validityToken=abc&token=8829033002",
+        "https://www.databricks.com/company/careers/infrastructure/ai-automation-engineer-8829033002?gh_jid=8829033002",
+        "Databricks",
     ) is True
 
     profile = {

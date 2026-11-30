@@ -1,15 +1,3 @@
-function sendTabMsg(tabId, msg) {
-  return new Promise((resolve) => {
-    chrome.tabs.sendMessage(tabId, msg, (res) => {
-      if (chrome.runtime.lastError) {
-        resolve({ ok: false, error: chrome.runtime.lastError.message, missingScript: true });
-      } else {
-        resolve(res || { ok: false, error: 'No response from page' });
-      }
-    });
-  });
-}
-
 function sendBg(msg) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(msg, (resp) => {
@@ -71,54 +59,81 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    let res = await sendTabMsg(tab.id, { type: 'TRIGGER_AUTOFILL' });
+    try {
+      // Inject content.js across all frames (so embedded Greenhouse/Lever/Ashby iframes like Databricks work!)
+      // content.js immediately exits on CAPTCHA/ad/blank frames and is idempotent if already loaded.
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ['content.js'],
+      });
+      await new Promise((r) => setTimeout(r, 200));
 
-    // If tab was already open before loading/reloading the extension, or is on a custom ATS domain,
-    // dynamically inject content.js right now and trigger autofill without requiring a refresh!
-    if (!res.ok && res.missingScript) {
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: ['content.js'],
+      const frameResults = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: () => (typeof window.__jobPulseTriggerAutofill === 'function' ? window.__jobPulseTriggerAutofill() : null),
+      });
+
+      const valid = (frameResults || []).map((fr) => fr?.result).filter((r) => r && r.ok);
+      let filled = valid.reduce((sum, r) => sum + (r.filledCount || 0), 0);
+      let manual = valid.reduce((sum, r) => sum + (r.manualCount || 0), 0);
+      let totalControls = valid.reduce((sum, r) => sum + (r.totalControls || 0), 0);
+
+      // If top-frame scripting didn't reach a cross-origin ATS iframe (e.g. Databricks wrapping job-boards.greenhouse.io),
+      // trigger the manifest-injected content script inside the ATS iframe directly via tabs.sendMessage!
+      if (filled === 0 && (totalControls === 0 || valid.some((r) => r.hasEmbeddedAtsIframe))) {
+        const msgRes = await new Promise((resolve) => {
+          chrome.tabs.sendMessage(tab.id, { type: 'TRIGGER_AUTOFILL' }, (resp) => {
+            if (chrome.runtime.lastError) resolve(null);
+            else resolve(resp || null);
+          });
         });
-        await new Promise((r) => setTimeout(r, 250));
-        res = await sendTabMsg(tab.id, { type: 'TRIGGER_AUTOFILL' });
-      } catch (err) {
-        res = { ok: false, error: `Could not inject into tab: ${err?.message || err}` };
+        if (msgRes && msgRes.ok) {
+          valid.push(msgRes);
+          filled += msgRes.filledCount || 0;
+          manual += msgRes.manualCount || 0;
+          totalControls += msgRes.totalControls || 0;
+        }
       }
-    }
 
-    if (!res.ok) {
-      statusEl.textContent = res.error || 'Could not reach page (try refreshing this tab).';
+      if (!valid.length) {
+        const errItem = (frameResults || []).map((fr) => fr?.result).find((r) => r && r.error);
+        statusEl.textContent = errItem?.error || 'Could not reach page (try refreshing this tab).';
+        statusEl.style.borderColor = '#ef4444';
+        statusEl.style.color = '#fca5a5';
+        fillBtn.disabled = false;
+        fillBtn.textContent = 'Auto-Fill Current Tab';
+        return;
+      }
+
+      const isLandingPage = filled === 0 && totalControls === 0 && valid.some((r) => r.isLandingPage);
+
+      if (isLandingPage) {
+        statusEl.textContent = 'Job description page detected (no form inputs yet). Click Apply — JobPulse will auto-fill the form automatically!';
+        statusEl.style.borderColor = '#f59e0b';
+        statusEl.style.color = '#fde68a';
+        fillBtn.textContent = 'Auto-Fill Current Tab';
+        fillBtn.disabled = false;
+      } else if (filled === 0 && totalControls === 0) {
+        statusEl.textContent = 'No visible form inputs found yet. If the form is inside a login/CAPTCHA gate or another step, open the form and click Auto-Fill again.';
+        statusEl.style.borderColor = '#f59e0b';
+        statusEl.style.color = '#fde68a';
+        fillBtn.textContent = 'Retry Auto-Fill';
+        fillBtn.disabled = false;
+      } else {
+        statusEl.textContent = manual > 0
+          ? `✓ Filled ${filled} field(s)! ${manual} box(es) in amber need manual review.`
+          : `✓ Filled ${filled} field(s)! Check the bottom HUD bar.`;
+        statusEl.style.borderColor = '#10b981';
+        statusEl.style.color = '#6ee7b7';
+        fillBtn.textContent = `✓ Filled ${filled} field(s)`;
+        setTimeout(() => window.close(), 1400);
+      }
+    } catch (err) {
+      statusEl.textContent = `Could not inject into tab: ${err?.message || err}`;
       statusEl.style.borderColor = '#ef4444';
       statusEl.style.color = '#fca5a5';
       fillBtn.disabled = false;
       fillBtn.textContent = 'Auto-Fill Current Tab';
-      return;
-    }
-
-    const filled = res.filledCount ?? 0;
-    const manual = res.manualCount ?? 0;
-    if (res.isLandingPage) {
-      statusEl.textContent = 'Job description page detected (no form inputs yet). Click "I\'m interested" / Apply — JobPulse will auto-fill the form automatically!';
-      statusEl.style.borderColor = '#f59e0b';
-      statusEl.style.color = '#fde68a';
-      fillBtn.textContent = 'Auto-Fill Current Tab';
-      fillBtn.disabled = false;
-    } else if (filled === 0 && (res.totalControls ?? 0) === 0) {
-      statusEl.textContent = 'No visible form inputs found yet. If the form is inside a login/CAPTCHA gate or another step, open the form and click Auto-Fill again.';
-      statusEl.style.borderColor = '#f59e0b';
-      statusEl.style.color = '#fde68a';
-      fillBtn.textContent = 'Retry Auto-Fill';
-      fillBtn.disabled = false;
-    } else {
-      statusEl.textContent = manual > 0
-        ? `✓ Filled ${filled} field(s)! ${manual} box(es) in amber need manual review.`
-        : `✓ Filled ${filled} field(s)! Check the bottom HUD bar.`;
-      statusEl.style.borderColor = '#10b981';
-      statusEl.style.color = '#6ee7b7';
-      fillBtn.textContent = `✓ Filled ${filled} field(s)`;
-      setTimeout(() => window.close(), 1400);
     }
   });
 });

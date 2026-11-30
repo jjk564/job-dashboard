@@ -1,6 +1,14 @@
 (() => {
+  // Never run inside CAPTCHA, auth, tracker, or blank subframes
+  if (window !== window.top) {
+    const h = (window.location.hostname || '').toLowerCase();
+    if (!h || /(recaptcha|hcaptcha|turnstile|captcha|doubleclick|googlesyndication|adsrvr|adnxs|casalemedia|googleapis\.com|facebook|linkedin\.com\/px)/i.test(h)) {
+      return;
+    }
+  }
   if (window.__jobPulseExtensionLoaded) return;
   window.__jobPulseExtensionLoaded = true;
+  const IS_IFRAME = window !== window.top;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let isFilling = false;
@@ -1661,9 +1669,25 @@
       await waitForFormControls(forceRun ? 2000 : 5500);
       lastMatchedCtx = resp.data;
       const fillResult = await runAutoFill(resp.data);
-      renderHud(resp.data, fillResult);
+
+      // Inside a subframe, only render HUD if this frame actually holds form fields.
+      // In the top frame, if 0 fields were found AND an embedded ATS iframe (e.g. Databricks Greenhouse embed)
+      // exists on the page, let that iframe fill the form & show the HUD without showing a competing 0-field HUD.
+      const hasEmbeddedAtsIframe = !IS_IFRAME && Array.from(document.querySelectorAll('iframe[src]')).some((f) =>
+        /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com)/i.test(f.getAttribute('src') || '')
+      );
+      if (IS_IFRAME) {
+        if (fillResult.totalControls > 0 || fillResult.filledCount > 0) {
+          renderHud(resp.data, fillResult);
+        }
+      } else if (!(hasEmbeddedAtsIframe && fillResult.totalControls === 0 && fillResult.filledCount === 0)) {
+        renderHud(resp.data, fillResult);
+      }
+
       return {
         ok: true,
+        isIframe: IS_IFRAME,
+        hasEmbeddedAtsIframe,
         matched: Boolean(resp.data.matched),
         filledCount: fillResult.filledCount,
         manualCount: (fillResult.manualFields || []).length,
@@ -1675,6 +1699,12 @@
       isFilling = false;
     }
   }
+
+  // Expose direct trigger hook for multi-frame chrome.scripting.executeScript from popup.js
+  window.__jobPulseTriggerAutofill = () => {
+    querySelectorAllDeep('*').forEach((node) => { if (node.__jpComboTried) delete node.__jpComboTried; });
+    return initOnPage(true);
+  };
 
   function hasNewlyMountedFormStep() {
     if (isPageBusyWithOverlay()) return false;
@@ -1689,9 +1719,20 @@
     return (newInputs.length + newRadios.length + newCombos.length) > 0;
   }
 
-  // Allow manual trigger from Extension popup on ANY page
+  // Allow manual trigger from Extension popup on ANY page (and cross-origin ATS iframes!)
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === 'TRIGGER_AUTOFILL') {
+      // If we're the top frame on a company site wrapping an embedded ATS iframe (e.g. Databricks + Greenhouse),
+      // let the embedded ATS iframe's content script handle the message and sendResponse back to popup.js!
+      if (!IS_IFRAME) {
+        const hasEmbeddedAts = Array.from(document.querySelectorAll('iframe[src]')).some((f) =>
+          /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com)/i.test(f.getAttribute('src') || '')
+        );
+        const topControls = collectVisibleFormControls();
+        if (hasEmbeddedAts && topControls.length === 0) {
+          return false;
+        }
+      }
       querySelectorAllDeep('*').forEach((node) => { if (node.__jpComboTried) delete node.__jpComboTried; });
       initOnPage(true)
         .then((res) => sendResponse(res))
