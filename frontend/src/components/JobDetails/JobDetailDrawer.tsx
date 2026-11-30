@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   X, 
   Building2, 
@@ -54,14 +54,35 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
   const [checkingExpiration, setCheckingExpiration] = useState(false);
   const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [copiedTrapIdx, setCopiedTrapIdx] = useState<number | null>(null);
+  const [isVisible, setIsVisible] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const handleClose = useCallback(() => {
+    if (closeTimerRef.current !== null) return;
+    setIsVisible(false);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+    }, 260);
+  }, [onClose]);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setIsVisible(true));
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [handleClose]);
 
   // Run Autopilot on this single job
   const handleRunJobAutopilot = async () => {
@@ -168,13 +189,17 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
-      className="fixed inset-0 z-50 overflow-hidden bg-slate-950/80 backdrop-blur-sm flex justify-end animate-fadeIn cursor-pointer"
+      className={`fixed inset-0 z-50 overflow-hidden bg-slate-950/80 backdrop-blur-sm flex justify-end cursor-pointer transition-opacity duration-300 ease-out ${
+        isVisible ? 'opacity-100' : 'opacity-0'
+      }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl cursor-default"
+        className={`w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl cursor-default transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isVisible ? 'translate-x-0' : 'translate-x-full'
+        }`}
       >
         {/* Top Header */}
         <div className="px-6 py-4 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between">
@@ -229,7 +254,7 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
             <button
               onClick={() => {
                 onDeleteJob(job.id);
-                onClose();
+                handleClose();
               }}
               className="p-1.5 text-slate-500 hover:text-rose-400 transition"
               title="Delete Job"
@@ -238,7 +263,7 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
             </button>
 
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
             >
               <X className="w-5 h-5" />
