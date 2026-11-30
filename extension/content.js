@@ -510,13 +510,25 @@
 
     for (const inp of fileInputs) {
       const host = getShadowHost(inp);
-      // Prefer semantic field containers (e.g. .ant-form-item, fieldset) BEFORE generic inner <div> wrappers
-      const container =
-        closestDeep(inp, '.ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker') ||
-        closestDeep(inp, 'section, li, tr') ||
-        closestDeep(inp, 'div');
+      // Prefer semantic field wrappers first; otherwise walk up to the largest ancestor that still
+      // owns ONLY this single file input (handles hidden dropdown wrappers like Jobvite's .jv-add-attachment).
+      let container =
+        closestDeep(inp, '.ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
+      if (!container) {
+        let cur = getParentDeep(inp);
+        let best = cur;
+        for (let k = 0; k < 6 && cur && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(cur.tagName); k++) {
+          const countInCur = querySelectorAllDeep('input[type="file"]', cur).length;
+          if (countInCur > 1) break;
+          best = cur;
+          cur = getParentDeep(cur);
+        }
+        container = best;
+      }
       const fileLbl = extractLabel(inp);
-      const ctx = `${fileLbl} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${(container?.innerText || container?.textContent || '').slice(0, 260)}`.toLowerCase();
+      // Use textContent (not just innerText) because hidden file-picker menus (e.g. Jobvite ng-hide) have empty innerText!
+      const containerTxt = ((container?.innerText || '').trim() || (container?.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 320);
+      const ctx = `${fileLbl} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
       if ((ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx)) && !hasCoverTextarea && !coverInput) {
         coverInput = inp;

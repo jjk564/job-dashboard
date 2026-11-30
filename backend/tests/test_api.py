@@ -1382,6 +1382,66 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
     ant_out = await asyncio.to_thread(_run_ant_design_form)
     assert ant_out == {"source": "Indeed", "env": "Any of these", "resumeFile": "Resume.pdf", "coverFile": "Cover_Letter.pdf"}
 
+    # 3b. Verify hidden single-file dropdown wrappers (like Jobvite's .jv-add-attachment with display:none)
+    #     attach BOTH Resume and Cover Letter PDFs using textContent when innerText is empty!
+    def _run_jobvite_hidden_file_inputs():
+        jv_html = """<!doctype html><html><body>
+        <form id="jv-form">
+          <div class="jv-add-attachment" style="display:none">
+            <div class="jv-add-attachment-item">File <input id="file-input-0" type="file" /></div>
+            <div class="jv-add-attachment-item">Type or Paste Resume</div>
+          </div>
+          <div class="jv-add-attachment" style="display:none">
+            <div class="jv-add-attachment-item">File <input id="file-input-1" type="file" /></div>
+            <div class="jv-add-attachment-item">Type or Paste Cover Letter</div>
+          </div>
+          <label for="fn">First Name*</label><input id="fn" type="text" />
+        </form></body></html>"""
+
+        with sync_playwright() as p:
+            b = p.chromium.launch(headless=True)
+            page = b.new_page()
+            page.set_content(jv_html)
+
+            def handle_msg(msg):
+                if msg["type"] == "GET_ACTIVE_AUTOFILL":
+                    return {"ok": True, "data": {"matched": True, "job": {
+                        **job,
+                        "resume_pdf_url": "/fake/resume.pdf",
+                        "cover_letter_pdf_url": "/fake/cover.pdf",
+                        "resume_filename": "Resume.pdf",
+                        "cover_letter_filename": "Cover_Letter.pdf",
+                    }, "queue": {"is_speed_run": False, "index": 0, "total": 1}}}
+                if msg["type"] == "FETCH_PDF":
+                    import base64
+                    return {"ok": True, "base64": base64.b64encode(b"%PDF-1.4\n%%EOF").decode()}
+                if msg["type"] == "ANSWER_FIELDS":
+                    out = []
+                    for f in msg["payload"]["fields"]:
+                        qa = answer_single_question(
+                            f["label"], job, profile, ["Python"],
+                            options=f.get("options"), field_type=f.get("field_type", "text"), required=f.get("required", False),
+                        )
+                        out.append({"id": f["id"], "label": f["label"], "answer": qa["answer"], "confidence": qa["confidence"], "category": qa["category"]})
+                    return {"ok": True, "data": {"answers": out, "bot_traps": []}}
+                return {"ok": False}
+
+            page.expose_function("__pySendMsg", handle_msg)
+            page.evaluate("""() => {
+                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+            }""")
+            page.add_script_tag(content=content_js)
+            page.wait_for_timeout(1800)
+            res = page.evaluate("""() => ({
+                f0: document.getElementById('file-input-0').files[0]?.name || '',
+                f1: document.getElementById('file-input-1').files[0]?.name || '',
+            })""")
+            b.close()
+            return res
+
+    jv_out = await asyncio.to_thread(_run_jobvite_hidden_file_inputs)
+    assert jv_out == {"f0": "Resume.pdf", "f1": "Cover_Letter.pdf"}
+
     # 4. Verify willing_to_relocate profile toggle controls relocation dropdowns & checkboxes
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         p_no = (await ac.put("/api/profile", json={"willing_to_relocate": False})).json()
