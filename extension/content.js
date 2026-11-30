@@ -14,15 +14,35 @@
   let isFilling = false;
   let lastMatchedCtx = null;
 
+  function isExtensionContextValid() {
+    try {
+      return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function sendBg(msg) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(msg, (resp) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message });
-        } else {
-          resolve(resp || { ok: false, error: 'No response' });
-        }
-      });
+      if (!isExtensionContextValid()) {
+        resolve({ ok: false, invalidated: true, error: 'Extension was reloaded — refresh this tab to reconnect.' });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(msg, (resp) => {
+          try {
+            if (chrome.runtime.lastError) {
+              resolve({ ok: false, error: chrome.runtime.lastError.message });
+            } else {
+              resolve(resp || { ok: false, error: 'No response' });
+            }
+          } catch (err) {
+            resolve({ ok: false, invalidated: true, error: String(err) });
+          }
+        });
+      } catch (err) {
+        resolve({ ok: false, invalidated: true, error: String(err) });
+      }
     });
   }
 
@@ -1744,11 +1764,15 @@
   // Watch for BOTH SPA URL transitions AND in-place multi-step wizard transitions
   // (e.g. clicking "Next" in SmartRecruiters OneClick UI to open Step 2 Screening Questions at the same URL!)
   let lastHref = window.location.href;
-  setInterval(async () => {
+  const watchTimer = setInterval(async () => {
+    if (!isExtensionContextValid()) {
+      clearInterval(watchTimer);
+      return;
+    }
     if (isFilling) return;
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
-      initOnPage(false);
+      initOnPage(false).catch(() => {});
       return;
     }
     if (lastMatchedCtx && document.getElementById('jobpulse-native-hud')) {
@@ -1758,8 +1782,14 @@
         isFilling = true;
         try {
           await sleep(500);
+          if (!isExtensionContextValid()) {
+            clearInterval(watchTimer);
+            return;
+          }
           const fillResult = await runAutoFill(lastMatchedCtx);
           renderHud(lastMatchedCtx, fillResult);
+        } catch (_) {
+          // Swallow transient reload/context errors silently
         } finally {
           isFilling = false;
         }
@@ -1768,5 +1798,5 @@
   }, 1300);
 
   // Auto-run when tab matches a staged JobPulse application
-  initOnPage(false);
+  initOnPage(false).catch(() => {});
 })();
