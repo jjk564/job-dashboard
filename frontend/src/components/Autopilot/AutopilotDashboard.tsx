@@ -45,7 +45,6 @@ const AUTOPILOT_BOARD_GROUPS: {
       { id: 'themuse', label: 'The Muse' },
       { id: 'himalayas', label: 'Himalayas' },
       { id: 'remoteok', label: 'RemoteOK' },
-      { id: 'weworkremotely', label: 'WeWorkRemotely' },
       { id: 'jobicy', label: 'Jobicy' },
     ],
   },

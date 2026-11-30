@@ -291,6 +291,26 @@ async def refresh_job_from_url(job_id: int, db: AsyncSession = Depends(get_db)):
     from ..services.job_extractor import extract_job_from_url
     try:
         extracted = await extract_job_from_url(job.url)
+        was_placeholder_title = (job.title or "").strip().lower() in (
+            "authenticating...",
+            "authenticating",
+            "job posting",
+            "redirecting...",
+            "",
+        )
+        if was_placeholder_title and extracted.get("title"):
+            job.title = extracted["title"]
+        if ((job.company or "").strip().lower() in ("company", "unknown company", "") or was_placeholder_title) and extracted.get("company"):
+            job.company = extracted["company"]
+        if ((job.location or "").strip().lower() in ("onsite", "unknown", "") or was_placeholder_title) and extracted.get("location"):
+            job.location = extracted["location"]
+        if was_placeholder_title and extracted.get("workplace_type"):
+            job.workplace_type = extracted["workplace_type"]
+        if job.source == "url_import" and extracted.get("source") and extracted["source"] != "url_import":
+            job.source = extracted["source"]
+        if extracted.get("url") and "indeed." in (job.url or "").lower() and "from=jobi2a" in (job.url or "").lower():
+            job.url = extracted["url"]
+
         if extracted.get("description"):
             job.description = extracted["description"]
             traps = detect_bot_traps(job.description)
@@ -299,6 +319,11 @@ async def refresh_job_from_url(job_id: int, db: AsyncSession = Depends(get_db)):
             job.salary_min = extracted["salary_min"]
         if extracted.get("salary_max") and not job.salary_max:
             job.salary_max = extracted["salary_max"]
+
+        classified = classify_role(job.title, job.description or "")
+        job.role_track = classified["track"]
+        job.role_level = classified["level"]
+        job.role_discipline = classified["discipline"]
 
         p_res = await db.execute(select(Profile).limit(1))
         profile = p_res.scalars().first()

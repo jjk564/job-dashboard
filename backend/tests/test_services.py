@@ -108,11 +108,9 @@ async def test_search_aggregated_jobs_sources():
     assert not is_us_eligible("Berlin, Germany", "Software Engineer (m/w/d)", "Festanstellung in Berlin")
     assert not is_us_eligible("London, UK", "Senior Backend Engineer", "Europe only role")
 
-    # Test aggregated search with WWR
+    # Confirm WeWorkRemotely paid platform is excluded from aggregated search
     jobs_wwr = await search_aggregated_jobs(query="engineer", source="weworkremotely")
-    assert isinstance(jobs_wwr, list)
-    if jobs_wwr:
-        assert jobs_wwr[0]["source"] == "weworkremotely"
+    assert jobs_wwr == []
 
 
 def test_entry_level_matching():
@@ -904,6 +902,39 @@ def test_mainstream_url_unwrapping_and_autopilot_filtering():
     assert "indeed" in sources
     assert "linkedin" in sources
     assert "simplify" in sources
+
+
+def test_indeed_job_key_compensation_and_auth_interstitial_guard():
+    from app.services.job_extractor import (
+        extract_indeed_job_key,
+        _parse_indeed_graphql_compensation,
+        _looks_like_auth_or_bot_interstitial,
+    )
+
+    email_url = (
+        "https://www.indeed.com/viewjob?jk=65eb6052eef7424b&tk=1k8h0pj7gkvq6801"
+        "&from=jobi2a&i2af=jobi2a_jobmatch-reactivation-en-US_email"
+    )
+    assert extract_indeed_job_key(email_url) == "65eb6052eef7424b"
+    assert extract_indeed_job_key("https://www.indeed.com/jobs?q=python&vjk=abcdef0123456789") == "abcdef0123456789"
+    assert extract_indeed_job_key("https://www.indeed.com/job/google-network-engineer-65eb6052eef7424b") == "65eb6052eef7424b"
+    assert extract_indeed_job_key("https://boards.greenhouse.io/acme/jobs/12345") is None
+
+    sal_min, sal_max = _parse_indeed_graphql_compensation(
+        {"baseSalary": {"unitOfWork": "YEAR", "range": {"min": 72750.44, "max": 120613.43}}}
+    )
+    assert sal_min == 72750.44
+    assert sal_max == 120613.43
+
+    hr_min, hr_max = _parse_indeed_graphql_compensation(
+        {"baseSalary": {"unitOfWork": "HOUR", "range": {"min": 40, "max": 50}}}
+    )
+    assert hr_min == 83200.0
+    assert hr_max == 104000.0
+
+    assert _looks_like_auth_or_bot_interstitial("Authenticating...", "Redirecting to login...") is True
+    assert _looks_like_auth_or_bot_interstitial("Google Network Engineer/ PACS DICOM Admin", "Deploy DICOM routing environments.") is False
+
 
 
 

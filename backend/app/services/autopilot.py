@@ -50,7 +50,6 @@ from .job_fetcher import (
     fetch_remoteok_jobs,
     fetch_simplify_jobs,
     fetch_themuse_jobs,
-    fetch_weworkremotely_jobs,
     fetch_ziprecruiter_jobs,
     search_aggregated_jobs,
 )
@@ -764,7 +763,7 @@ async def _fast_scrape_for_profile(
             timeout_sec=10.0,
         ))
 
-    # 3. Curated & Remote boards (The Muse, Himalayas, RemoteOK, WWR, Jobicy)
+    # 3. Curated & Remote boards (The Muse, Himalayas, RemoteOK, Jobicy)
     if use_all or "themuse" in active_sources_set:
         tasks.append(_safe_named_fetch(
             "themuse",
@@ -783,12 +782,6 @@ async def _fast_scrape_for_profile(
             fetch_remoteok_jobs(primary_query, us_only=us_only),
             timeout_sec=10.0,
         ))
-    if use_all or "weworkremotely" in active_sources_set:
-        tasks.append(_safe_named_fetch(
-            "weworkremotely",
-            fetch_weworkremotely_jobs(primary_query, us_only=us_only),
-            timeout_sec=10.0,
-        ))
     if use_all or "jobicy" in active_sources_set:
         tasks.append(_safe_named_fetch(
             "jobicy",
@@ -802,8 +795,13 @@ async def _fast_scrape_for_profile(
     for res_tuple in batches:
         if isinstance(res_tuple, tuple) and len(res_tuple) == 2:
             src_name, items = res_tuple
-            sources_breakdown[src_name] = len(items)
-            combined.extend(items)
+            filtered_items = [
+                it for it in items
+                if "weworkremotely.com" not in (it.get("url") or "").lower()
+                and (it.get("source") or "").lower() != "weworkremotely"
+            ]
+            sources_breakdown[src_name] = len(filtered_items)
+            combined.extend(filtered_items)
     return combined, sources_breakdown
 
 
@@ -829,7 +827,7 @@ def _select_source_balanced_candidates(
     preferred_order = [
         "indeed", "linkedin", "glassdoor", "ziprecruiter", "bigtech",
         "company_boards", "simplify", "hadoku", "themuse", "himalayas",
-        "remoteok", "weworkremotely", "jobicy",
+        "remoteok", "jobicy",
     ]
     ordered_sources = [s for s in preferred_order if s in by_source] + [
         s for s in by_source if s not in preferred_order

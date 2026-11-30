@@ -78,7 +78,7 @@ export const ImportJobModal: React.FC<ImportJobModalProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-slate-100 text-base">Import Job from URL</h3>
-              <p className="text-xs text-slate-400">Supports Greenhouse, Lever, Ashby, or general job web pages</p>
+              <p className="text-xs text-slate-400">Supports Indeed, LinkedIn, Greenhouse, Lever, Ashby, or general job web pages</p>
             </div>
           </div>
 

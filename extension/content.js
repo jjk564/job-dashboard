@@ -294,6 +294,16 @@
       } catch (_) {}
     }
 
+    // 5.5 Ant Design form-item label (deeply nested .ant-row > .ant-form-item-label > label)
+    const antItem = closestDeep(el, '.ant-form-item');
+    if (antItem) {
+      const antLbl = antItem.querySelector('.ant-form-item-label label, .ant-form-item-label');
+      if (antLbl) {
+        const t = cleanCandidateLabel(antLbl.innerText || antLbl.textContent);
+        if (!isPlaceholderOnly(t)) return t;
+      }
+    }
+
     // 6. Fieldset legend (crossing shadow boundaries)
     const fs = closestDeep(el, 'fieldset');
     if (fs) {
@@ -499,7 +509,7 @@
 
     for (const inp of fileInputs) {
       const host = getShadowHost(inp);
-      const container = closestDeep(inp, 'div, section, fieldset, spl-dropzone, spl-file-picker');
+      const container = closestDeep(inp, '.ant-form-item, fieldset, section, div, spl-dropzone, spl-file-picker');
       const ctx = `${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${(container?.innerText || container?.textContent || '').slice(0, 220)}`.toLowerCase();
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
       if ((ctx.includes('cover letter') || ctx.includes('cover_letter')) && !hasCoverTextarea && !coverInput) {
@@ -625,6 +635,15 @@
     );
   }
 
+  function isAntSelectControl(el) {
+    if (!el) return false;
+    return Boolean(
+      el.classList?.contains('ant-select') ||
+      el.classList?.contains('ant-select-selection-search-input') ||
+      closestDeep(el, '.ant-select')
+    );
+  }
+
   function collectVisibleFormControls(scopeRoot = document) {
     const raw = querySelectorAllDeep(
       'input:not([type="file"]):not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), textarea, select',
@@ -633,9 +652,9 @@
     return raw.filter((el) => {
       if (!isVisible(el) || el.disabled || el.readOnly) return false;
       if (el.closest && el.closest('#jobpulse-native-hud')) return false;
-      // Route React-Select <input class="select__input" role="combobox"> to Step 5 combobox handler
+      // Route React-Select & Ant Design <input role="combobox"> to Step 5 combobox handler
       // so we open the menu & read real options BEFORE matching instead of typing unverified strings!
-      if (isReactSelectInput(el)) return false;
+      if (isReactSelectInput(el) || isAntSelectControl(el)) return false;
       if (isSiteSearchBarInput(el)) return false;
       return true;
     });
@@ -799,7 +818,7 @@
       const ctrls = collectVisibleFormControls(scope);
       const files = querySelectorAllDeep('input[type="file"]', scope);
       const radios = querySelectorAllDeep('input[type="radio"], [role="radiogroup"], spl-radio-group, [role="radio"]', scope).filter(isControlOrHostVisible);
-      const combos = querySelectorAllDeep('input.select__input, .select__control input[role="combobox"], div[role="combobox"], button[role="combobox"], button[aria-haspopup="listbox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown', scope).filter((el) => isControlOrHostVisible(el) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el));
+      const combos = querySelectorAllDeep('.ant-select, input.select__input, .select__control input[role="combobox"], div[role="combobox"], button[role="combobox"], button[aria-haspopup="listbox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown', scope).filter((el) => isControlOrHostVisible(el) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el));
       if (ctrls.length > 0 || files.length > 0 || radios.length > 0 || combos.length > 0) {
         // Brief settle wait so sibling async fields finish mounting
         await sleep(450);
@@ -1129,7 +1148,7 @@
     //    Runs up to 2 passes so conditional dropdowns revealed after an earlier selection
     //    (e.g. Greenhouse "Please identify your race" appearing after "Are you Hispanic/Latino?" = "No")
     //    are filled immediately in the same pass!
-    const COMBO_SELECTOR = 'input.select__input, .select__control input[role="combobox"], div[role="combobox"], button[role="combobox"], button[aria-haspopup="listbox"], div[aria-haspopup="listbox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox';
+    const COMBO_SELECTOR = '.ant-select, input.select__input, .select__control input[role="combobox"], div[role="combobox"], button[role="combobox"], button[aria-haspopup="listbox"], div[aria-haspopup="listbox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox';
     const seenContainers = new Set();
     let comboControls = [];
 
@@ -1138,6 +1157,7 @@
         isControlOrHostVisible(el) &&
         !el.disabled &&
         el.getAttribute('aria-disabled') !== 'true' &&
+        !el.classList?.contains('ant-select-disabled') &&
         !(el.closest && el.closest('#jobpulse-native-hud')) &&
         !isNonFormChromeControl(el) &&
         !isSiteSearchBarInput(el)
@@ -1148,14 +1168,14 @@
       const pendingCombos = [];
       for (const el of currentCombos.slice(0, 45)) {
         if (el.__jpComboTried) continue;
-        const container = closestDeep(el, '.select__control, [data-testid="field"], .application-question, [class*="select-container"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox') || el;
+        const container = closestDeep(el, '.ant-select, .select__control, [data-testid="field"], .application-question, [class*="select-container"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox') || el;
         if (seenContainers.has(container)) continue;
         seenContainers.add(container);
 
-        const singleValEl = container.querySelector?.('.select__single-value, [class*="singleValue"], .select__multi-value');
+        const singleValEl = container.querySelector?.('.ant-select-selection-item, .select__single-value, [class*="singleValue"], .select__multi-value');
         const existingTxt = (
           singleValEl?.innerText ||
-          (el.tagName === 'INPUT' ? '' : (el.value || el.innerText || ''))
+          (el.tagName === 'INPUT' || el.classList?.contains('ant-select') ? '' : (el.value || el.innerText || ''))
         ).toString().trim().toLowerCase();
         if (existingTxt && !isPlaceholderOnly(existingTxt)) continue;
 
@@ -1169,12 +1189,18 @@
         else if (sig.includes('disability')) label = 'Disability status';
         if (!label || label.length < 2 || isNonFormChromeControl(el, label)) continue;
 
+        const antFormItem = closestDeep(el, '.ant-form-item');
         pendingCombos.push({
           id: `pre_cb_${comboPass}_${pendingCombos.length}`,
           el,
           container,
           label,
-          required: Boolean(rawLabel.includes('*') || el.getAttribute('aria-required') === 'true' || el.hasAttribute?.('required')),
+          required: Boolean(
+            rawLabel.includes('*') ||
+            el.getAttribute('aria-required') === 'true' ||
+            el.hasAttribute?.('required') ||
+            antFormItem?.querySelector?.('.ant-form-item-required')
+          ),
         });
       }
 
@@ -1219,15 +1245,23 @@
           }
         }
         try {
-          const isRS = isReactSelectInput(el);
+          const isAnt = isAntSelectControl(el);
+          const isRS = !isAnt && isReactSelectInput(el);
+          const antSelector = isAnt ? (container.querySelector('.ant-select-selector') || container) : null;
+          const antInput = isAnt ? container.querySelector('input.ant-select-selection-search-input, input[role="combobox"]') : null;
           const rsToggle = isRS
             ? (container.querySelector('button[aria-label="Toggle flyout"], .select__dropdown-indicator, .select__indicator, button') || container)
             : null;
-          const clickTrigger = isRS
-            ? rsToggle
-            : (el.shadowRoot?.querySelector('button, [role="combobox"], [role="button"], input') || el);
+          const clickTrigger = isAnt
+            ? antSelector
+            : (isRS ? rsToggle : (el.shadowRoot?.querySelector('button, [role="combobox"], [role="button"], input') || el));
 
-          if (isRS) {
+          if (isAnt) {
+            try { (antInput || clickTrigger).focus(); } catch (_) {}
+            clickTrigger.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+            clickTrigger.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true }));
+            clickTrigger.click();
+          } else if (isRS) {
             try { el.focus(); } catch (_) {}
             clickTrigger.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
             clickTrigger.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true }));
@@ -1235,13 +1269,20 @@
           } else {
             clickTrigger.click();
           }
-          await sleep(260);
+          await sleep(280);
 
           const root = el.getRootNode ? el.getRootNode() : document;
-          const ctrlId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '';
-          let menuEl = (ctrlId && ((root.getElementById && root.getElementById(ctrlId)) || document.getElementById(ctrlId)))
-            || (isRS && (container.parentElement?.querySelector('.select__menu, [role="listbox"]') || document.querySelector('.select__menu')))
-            || querySelectorAllDeep('[role="listbox"], .select__menu, ul[data-testid="menuList"], spl-dropdown-list, ukg-list, [class*="k-list-container"]').find((m) => isVisible(m) && !m.classList?.contains('iti__country-list'));
+          const ctrlId = (antInput || el).getAttribute('aria-controls') || el.getAttribute('aria-owns') || '';
+          let menuEl = null;
+          if (isAnt) {
+            const visibleAntDrops = Array.from(document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')).filter(isVisible);
+            menuEl = visibleAntDrops.length ? visibleAntDrops[visibleAntDrops.length - 1] : null;
+          }
+          if (!menuEl) {
+            menuEl = (ctrlId && ((root.getElementById && root.getElementById(ctrlId)) || document.getElementById(ctrlId)))
+              || (isRS && (container.parentElement?.querySelector('.select__menu, [role="listbox"]') || document.querySelector('.select__menu')))
+              || querySelectorAllDeep('[role="listbox"], .select__menu, ul[data-testid="menuList"], spl-dropdown-list, ukg-list, [class*="k-list-container"]').find((m) => isVisible(m) && !m.classList?.contains('iti__country-list'));
+          }
 
           // Fallback for React-Select if mousedown didn't open menu: press ArrowDown on the input
           if (!menuEl && isRS) {
@@ -1250,9 +1291,11 @@
             menuEl = document.querySelector('.select__menu') || querySelectorAllDeep('[role="listbox"]').find((m) => isVisible(m) && !m.classList?.contains('iti__country-list'));
           }
 
-          const optEls = menuEl
-            ? querySelectorAllDeep('.select__option, [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', menuEl).filter((o) => isVisible(o) && !o.classList?.contains('iti__country'))
-            : querySelectorAllDeep('.select__option, [role="option"], spl-dropdown-item, ukg-list-item').filter((o) => isVisible(o) && !o.classList?.contains('iti__country'));
+          const optEls = isAnt && menuEl
+            ? Array.from(menuEl.querySelectorAll('.ant-select-item-option')).filter(isVisible)
+            : (menuEl
+              ? querySelectorAllDeep('.select__option, [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', menuEl).filter((o) => isVisible(o) && !o.classList?.contains('iti__country'))
+              : querySelectorAllDeep('.select__option, [role="option"], spl-dropdown-item, ukg-list-item').filter((o) => isVisible(o) && !o.classList?.contains('iti__country')));
           const optTexts = optEls.map((o) => cleanCandidateLabel(o.innerText || o.textContent || '')).filter(Boolean);
 
           const oneResp = await sendBg({
@@ -1266,9 +1309,9 @@
           const ansItem = oneResp.ok ? oneResp.data?.answers?.[0] : null;
           const ans = (ansItem?.answer || '').trim();
           if (!ans || ansItem?.confidence === 'manual_needed') {
-            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+            (antInput || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
             clickTrigger.blur?.();
-            el.blur?.();
+            (antInput || el).blur?.();
             manualFields.push(label);
             highlightManual(el, label);
             continue;
@@ -1280,15 +1323,15 @@
               return t && (t.includes(ansLow) || ansLow.includes(t));
             });
           if (matchOpt) {
-            matchOpt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            matchOpt.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
             matchOpt.click();
             filledCount++;
             filledThisPass++;
             await sleep(220);
           } else {
-            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+            (antInput || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
             clickTrigger.blur?.();
-            el.blur?.();
+            (antInput || el).blur?.();
             manualFields.push(label);
             highlightManual(el, label);
           }
@@ -1622,7 +1665,7 @@
     const newRadios = querySelectorAllDeep('input[type="radio"], [role="radiogroup"], spl-radio-group, ukg-radio-group, [role="radio"]', scope).filter(
       (el) => isControlOrHostVisible(el) && !el.__jpSeen && !(el.closest && el.closest('#jobpulse-native-hud'))
     );
-    const newCombos = querySelectorAllDeep('input.select__input, .select__control input[role="combobox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, div[role="combobox"], button[role="combobox"]', scope).filter(
+    const newCombos = querySelectorAllDeep('.ant-select, input.select__input, .select__control input[role="combobox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, div[role="combobox"], button[role="combobox"]', scope).filter(
       (el) => isControlOrHostVisible(el) && !el.__jpSeen && !(el.closest && el.closest('#jobpulse-native-hud')) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el)
     );
     return (newInputs.length + newRadios.length + newCombos.length) > 0;

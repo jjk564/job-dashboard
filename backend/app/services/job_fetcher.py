@@ -658,81 +658,7 @@ async def fetch_jobicy_jobs(query: Optional[str] = None, us_only: bool = True) -
     return results
 
 
-# 4. We Work Remotely (RSS Feeds)
-async def fetch_weworkremotely_jobs(query: Optional[str] = None, us_only: bool = True) -> List[Dict[str, Any]]:
-    """Fetch top tech roles from We Work Remotely official RSS feeds concurrently."""
-    feeds = [
-        "https://weworkremotely.com/categories/remote-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
-    ]
-    results = []
-    seen = set()
-    try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            responses = await asyncio.gather(
-                *[client.get(feed_url, headers=HEADERS) for feed_url in feeds],
-                return_exceptions=True
-            )
-            for resp in responses:
-                if isinstance(resp, Exception) or resp.status_code != 200:
-                    continue
-                try:
-                    root = ET.fromstring(resp.text)
-                    for item in root.findall(".//item"):
-                        raw_title = item.find("title").text if item.find("title") is not None else ""
-                        link = item.find("link").text if item.find("link") is not None else ""
-                        desc_node = item.find("description")
-                        desc = clean_html(desc_node.text) if desc_node is not None and desc_node.text else ""
-
-                        # Parse title: "Company: Role" or "Company - Role"
-                        company = "Company"
-                        title = raw_title
-                        if ":" in raw_title:
-                            parts = raw_title.split(":", 1)
-                            company = parts[0].strip()
-                            title = parts[1].strip()
-                        elif " - " in raw_title:
-                            parts = raw_title.split(" - ", 1)
-                            company = parts[0].strip()
-                            title = parts[1].strip()
-
-                        key = f"{title.lower()}|{company.lower()}"
-                        if key in seen:
-                            continue
-
-                        location = "Remote (USA/Global)"
-
-                        # US filter
-                        if us_only and not is_us_eligible(location=location, title=title, text=desc):
-                            continue
-
-                        if not matches_query(query, title, company, ["remote", "weworkremotely"], desc, location=location, workplace_type="remote"):
-                            continue
-
-                        seen.add(key)
-                        results.append({
-                            "title": title,
-                            "company": company,
-                            "location": location,
-                            "workplace_type": "remote",
-                            "url": link,
-                            "salary_min": None,
-                            "salary_max": None,
-                            "salary_currency": "USD",
-                            "tags": ["remote", "weworkremotely"],
-                            "description": desc,
-                            "source": "weworkremotely",
-                        })
-                except Exception as inner_e:
-                    logger.debug(f"Feed parse error: {inner_e}")
-    except Exception as e:
-        logger.warning(f"Error fetching We Work Remotely jobs: {e}")
-    return results
-
-# 5. Himalayas (Public API) - Filtered to US Only
+# 4. Himalayas (Public API) - Filtered to US Only
 async def fetch_himalayas_jobs(query: Optional[str] = None, us_only: bool = True) -> List[Dict[str, Any]]:
     """Fetch remote opportunities from Himalayas public API (filtered for US eligibility)."""
     results = []
@@ -2832,8 +2758,6 @@ async def search_aggregated_jobs(
             tasks.append(fetch_arbeitnow_jobs(query, us_only=us_only))
         if source_lower in ("all", "jobicy"):
             tasks.append(fetch_jobicy_jobs(query, us_only=us_only))
-        if source_lower in ("all", "weworkremotely"):
-            tasks.append(fetch_weworkremotely_jobs(query, us_only=us_only))
         if source_lower in ("all", "himalayas"):
             tasks.append(fetch_himalayas_jobs(query, us_only=us_only))
         if source_lower in ("all", "hackernews"):
@@ -2846,7 +2770,10 @@ async def search_aggregated_jobs(
     combined = []
     for r in results_lists:
         if isinstance(r, list):
-            combined.extend(r)
+            for item in r:
+                if "weworkremotely.com" in (item.get("url") or "").lower() or (item.get("source") or "").lower() == "weworkremotely":
+                    continue
+                combined.append(item)
         elif isinstance(r, Exception):
             logger.warning(f"Error during parallel job fetch: {r}")
 

@@ -81,7 +81,6 @@ export const JobCard: React.FC<JobCardProps> = ({
     themuse: 'The Muse',
     himalayas: 'Himalayas',
     remoteok: 'RemoteOK',
-    weworkremotely: 'WWR',
     jobicy: 'Jobicy',
   };
   const sourceLabel = job.source ? (SOURCE_LABELS[job.source.toLowerCase()] || job.source) : null;

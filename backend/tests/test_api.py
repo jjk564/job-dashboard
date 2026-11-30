@@ -1214,6 +1214,152 @@ async def test_ziprecruiter_sponsorship_explanatory_text_and_react_controlled_in
     assert after_modal == {"q": "", "loc": "", "mFirst": "Justin", "mLoc": "Boston"}
 
 
+@pytest.mark.asyncio
+async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
+    import asyncio
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+    from app.routers.assistant import _urls_roughly_match
+    from app.services.question_answerer import answer_single_question
+
+    # 1. grnh.se shortlink matches redirected custom company career URL with gh_src=<code>
+    assert _urls_roughly_match(
+        "https://www.equipmentshare.com/careers/openings/8319404/junior-ecommerce?gh_jid=8319404&gh_src=75cdm8sd1us",
+        "https://grnh.se/75cdm8sd1us",
+        "EquipmentShare",
+    ) is True
+
+    profile = {
+        "full_name": "Justin Kilpatrick",
+        "email": "jkilpatrick50@gmail.com",
+        "phone": "781-879-4389",
+        "location": "Boston, Massachusetts (Remote)",
+        "desired_salary": "$75,000 - $95,000",
+        "work_authorization": "Authorized to work in the US without sponsorship",
+        "title": "Software Engineer",
+    }
+    job = {"title": "Junior eCommerce Web Developer", "company": "EquipmentShare", "source": "indeed"}
+
+    # 2. Salary, Work Environment, and Employee Referral Name rules
+    assert answer_single_question("What would you expect to be paid in this role?", job, profile, ["Python"])["answer"] == "$75,000 - $95,000"
+    assert answer_single_question(
+        "What kind of work environment are you looking for?", job, profile, ["Python"],
+        options=["On-site", "Fully remote", "Hybrid", "Any of these"], field_type="combobox",
+    )["answer"] == "Any of these"
+    ref_opt = answer_single_question(
+        "If you were referred by an EquipmentShare employee, please list their name:",
+        job, profile, ["Python"], required=False,
+    )
+    assert ref_opt["confidence"] == "high" and ref_opt["answer"] == ""
+    ref_req = answer_single_question(
+        "If you were referred by an EquipmentShare employee, please list their name:",
+        job, profile, ["Python"], required=True,
+    )
+    assert ref_req["answer"] == "N/A"
+
+    # 3. Real Chromium test: Ant Design .ant-form-item + .ant-select + body-portal .ant-select-dropdown
+    content_js = (Path(__file__).resolve().parents[2] / "extension" / "content.js").read_text(encoding="utf-8")
+
+    def _run_ant_design_form():
+        ant_html = """<!doctype html><html><body>
+        <form id="ant-form">
+          <div class="ant-form-item">
+            <div class="ant-row ant-form-item-row">
+              <div class="ant-col ant-form-item-label"><label class="ant-form-item-required">How did you hear about this job?</label></div>
+              <div class="ant-col ant-form-item-control">
+                <div class="ant-select" data-key="source">
+                  <div class="ant-select-selector">
+                    <span class="ant-select-selection-search"><input type="search" role="combobox" class="ant-select-selection-search-input" readonly /></span>
+                    <span class="ant-select-selection-placeholder">Please select...</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="ant-form-item">
+            <div class="ant-row ant-form-item-row">
+              <div class="ant-col ant-form-item-label"><label class="ant-form-item-required">What kind of work environment are you looking for?</label></div>
+              <div class="ant-col ant-form-item-control">
+                <div class="ant-select" data-key="env">
+                  <div class="ant-select-selector">
+                    <span class="ant-select-selection-search"><input type="search" role="combobox" class="ant-select-selection-search-input" readonly /></span>
+                    <span class="ant-select-selection-placeholder">Please select...</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </form>
+        <script>
+          const OPTS = {
+            source: ['LinkedIn', 'Indeed', 'Employee Referral'],
+            env: ['On-site', 'Fully remote', 'Hybrid', 'Any of these'],
+          };
+          document.querySelectorAll('.ant-select').forEach(sel => {
+            const key = sel.getAttribute('data-key');
+            const selector = sel.querySelector('.ant-select-selector');
+            selector.addEventListener('mousedown', () => {
+              document.querySelectorAll('.ant-select-dropdown').forEach(d => d.remove());
+              const dd = document.createElement('div');
+              dd.className = 'ant-select-dropdown';
+              for (const opt of OPTS[key]) {
+                const row = document.createElement('div');
+                row.className = 'ant-select-item ant-select-item-option';
+                row.innerText = opt;
+                row.addEventListener('click', () => {
+                  selector.querySelector('.ant-select-selection-placeholder')?.remove();
+                  let item = selector.querySelector('.ant-select-selection-item');
+                  if (!item) {
+                    item = document.createElement('span');
+                    item.className = 'ant-select-selection-item';
+                    selector.appendChild(item);
+                  }
+                  item.innerText = opt;
+                  dd.remove();
+                });
+                dd.appendChild(row);
+              }
+              document.body.appendChild(dd);
+            });
+          });
+        </script></body></html>"""
+
+        with sync_playwright() as p:
+            b = p.chromium.launch(headless=True)
+            page = b.new_page()
+            page.set_content(ant_html)
+
+            def handle_msg(msg):
+                if msg["type"] == "GET_ACTIVE_AUTOFILL":
+                    return {"ok": True, "data": {"matched": True, "job": job, "queue": {"is_speed_run": False, "index": 0, "total": 1}}}
+                if msg["type"] == "ANSWER_FIELDS":
+                    out = []
+                    for f in msg["payload"]["fields"]:
+                        qa = answer_single_question(
+                            f["label"], job, profile, ["Python"],
+                            options=f.get("options"), field_type=f.get("field_type", "text"), required=f.get("required", False),
+                        )
+                        out.append({"id": f["id"], "label": f["label"], "answer": qa["answer"], "confidence": qa["confidence"], "category": qa["category"]})
+                    return {"ok": True, "data": {"answers": out, "bot_traps": []}}
+                return {"ok": False}
+
+            page.expose_function("__pySendMsg", handle_msg)
+            page.evaluate("""() => {
+                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+            }""")
+            page.add_script_tag(content=content_js)
+            page.wait_for_timeout(2400)
+            res = page.evaluate("""() => ({
+                source: document.querySelector('[data-key="source"] .ant-select-selection-item')?.innerText || '',
+                env: document.querySelector('[data-key="env"] .ant-select-selection-item')?.innerText || '',
+            })""")
+            b.close()
+            return res
+
+    ant_out = await asyncio.to_thread(_run_ant_design_form)
+    assert ant_out == {"source": "Indeed", "env": "Any of these"}
+
+
 
 
 

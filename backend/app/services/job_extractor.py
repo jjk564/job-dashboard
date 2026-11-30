@@ -177,15 +177,285 @@ async def stealth_fetch_text(
 
 
 def clean_html_text(html_content: str) -> str:
-    """Removes script, style tags and extracts clean text."""
+    """Removes script, style tags and extracts clean text while keeping inline tags on the same line."""
     if not html_content:
         return ""
     soup = BeautifulSoup(html_content, "html.parser")
     for script_or_style in soup(["script", "style", "noscript", "nav", "footer", "header"]):
         script_or_style.decompose()
+    for inline_tag in soup(["b", "strong", "i", "em", "u", "span", "a", "code", "mark", "small", "sub", "sup"]):
+        inline_tag.unwrap()
+    for li in soup.find_all("li"):
+        li.insert(0, "• ")
+    soup.smooth()
     text = soup.get_text(separator="\n")
-    lines = [line.strip() for line in text.splitlines()]
+    lines = [" ".join(line.split()) for line in text.splitlines()]
     return "\n".join(chunk for chunk in lines if chunk)
+
+
+INDEED_GRAPHQL_URL = "https://apis.indeed.com/graphql"
+INDEED_GRAPHQL_HEADERS: Dict[str, str] = {
+    "content-type": "application/json",
+    "indeed-api-key": "161092c2017b5bbab13edb12461a62d5a833871e7cad6d9d475304573de67ac8",
+    "accept": "application/json",
+    "accept-language": "en-US,en;q=0.9",
+    "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Indeed App 193.1",
+    "indeed-app-info": "appv=193.1; appid=com.indeed.jobsearch; osv=16.6.1; os=ios; dtype=phone",
+}
+
+_INDEED_SUBDOMAIN_LOCALES: Dict[str, tuple[str, str, str]] = {
+    "www": ("www", "US", "en-US"),
+    "ca": ("ca", "CA", "en-CA"),
+    "uk": ("uk", "GB", "en-GB"),
+    "gb": ("uk", "GB", "en-GB"),
+    "au": ("au", "AU", "en-AU"),
+    "de": ("de", "DE", "de-DE"),
+    "fr": ("fr", "FR", "fr-FR"),
+    "in": ("in", "IN", "en-IN"),
+    "ie": ("ie", "IE", "en-IE"),
+}
+
+
+def extract_indeed_job_key(url: str) -> Optional[str]:
+    """
+    Extracts the Indeed job key (`jk`) from any Indeed URL variant, including:
+    - /viewjob?jk=65eb6052eef7424b (including email/invite tracking links with from=jobi2a)
+    - /jobs?q=...&vjk=65eb6052eef7424b
+    - /rc/clk?jk=65eb6052eef7424b
+    - /job/title-slug-65eb6052eef7424b
+    """
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return None
+    host = (parsed.netloc or "").lower()
+    if "indeed." not in host:
+        return None
+
+    qs = parse_qs(parsed.query)
+    for param in ("jk", "vjk"):
+        vals = qs.get(param)
+        if vals and vals[0]:
+            candidate = vals[0].strip()
+            if re.match(r"^[a-zA-Z0-9_-]{12,24}$", candidate):
+                return candidate
+
+    # Fallback: jrtk tracking parameter often ends with -{16_hex_jk}
+    jrtk_vals = qs.get("jrtk")
+    if jrtk_vals and jrtk_vals[0]:
+        parts = jrtk_vals[0].strip().split("-")
+        if parts and re.match(r"^[a-fA-F0-9]{16}$", parts[-1]):
+            return parts[-1].lower()
+
+    # Fallback: /job/some-slug-65eb6052eef7424b
+    m_path = re.search(r"(?:^|[-/])([a-fA-F0-9]{16})(?:$|[/?#])", parsed.path)
+    if m_path:
+        return m_path.group(1).lower()
+
+    return None
+
+
+def _parse_indeed_graphql_compensation(comp: Optional[Dict[str, Any]]) -> tuple[Optional[float], Optional[float]]:
+    """Extracts annualized USD salary min/max from Indeed GraphQL compensation payload."""
+    if not isinstance(comp, dict):
+        return None, None
+
+    base = comp.get("baseSalary")
+    if not isinstance(base, dict) or not base.get("range"):
+        est = comp.get("estimated")
+        if isinstance(est, dict):
+            base = est.get("baseSalary")
+    if not isinstance(base, dict):
+        return None, None
+
+    rng = base.get("range")
+    if not isinstance(rng, dict):
+        return None, None
+
+    unit = str(base.get("unitOfWork") or "YEAR").upper()
+    mult_map = {
+        "HOUR": 2080.0,
+        "DAY": 260.0,
+        "WEEK": 52.0,
+        "MONTH": 12.0,
+        "YEAR": 1.0,
+    }
+    mult = mult_map.get(unit, 1.0)
+
+    raw_min = rng.get("min") if rng.get("min") is not None else rng.get("value")
+    raw_max = rng.get("max") if rng.get("max") is not None else rng.get("value")
+    if raw_min is not None and raw_max is None:
+        raw_max = raw_min
+    elif raw_max is not None and raw_min is None:
+        raw_min = raw_max
+
+    sal_min = round(float(raw_min) * mult, 2) if raw_min is not None else None
+    sal_max = round(float(raw_max) * mult, 2) if raw_max is not None else None
+    return sal_min, sal_max
+
+
+async def extract_indeed_job(url: str) -> Optional[Dict[str, Any]]:
+    """
+    Extracts structured job details from any Indeed URL (including email/invite links with
+    `from=jobi2a` that otherwise redirect to login) via Indeed's GraphQL `jobData` endpoint.
+    """
+    jk = extract_indeed_job_key(url)
+    if not jk:
+        return None
+
+    parsed = urlparse(url)
+    host_parts = (parsed.hostname or "www.indeed.com").lower().split(".")
+    sub_key = host_parts[0] if len(host_parts) >= 3 else "www"
+    canonical_sub, co_code, locale_code = _INDEED_SUBDOMAIN_LOCALES.get(
+        sub_key, ("www", "US", "en-US")
+    )
+
+    req_headers = {
+        **INDEED_GRAPHQL_HEADERS,
+        "indeed-co": co_code,
+        "indeed-locale": locale_code,
+    }
+    query = (
+        f'{{ jobData(jobKeys: [{json.dumps(jk)}]) {{ results {{ job {{ '
+        'key title expired sourceEmployerName '
+        'employer { name } '
+        'location { city admin1Code countryCode formatted { short long } } '
+        'description { html } '
+        'recruit { viewJobUrl } '
+        'compensation { currencyCode '
+        'baseSalary { unitOfWork range { ... on Range { min max } ... on AtLeast { min } ... on AtMost { max } ... on Exactly { value } } } '
+        'estimated { currencyCode baseSalary { unitOfWork range { ... on Range { min max } ... on AtLeast { min } ... on AtMost { max } ... on Exactly { value } } } } '
+        '} '
+        'attributes { key label } '
+        '} } } }'
+    )
+
+    proxy = get_configured_proxy()
+    client_kwargs: Dict[str, Any] = {"timeout": 12.0}
+    if proxy:
+        client_kwargs["proxy"] = proxy
+
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.post(
+                INDEED_GRAPHQL_URL,
+                headers=req_headers,
+                json={"query": query},
+            )
+        if resp.status_code != 200:
+            logger.debug(f"Indeed GraphQL jobData HTTP {resp.status_code} for jk={jk}")
+            return None
+
+        payload = resp.json()
+        results = ((payload.get("data") or {}).get("jobData") or {}).get("results") or []
+        if not results or not isinstance(results[0], dict) or not results[0].get("job"):
+            return None
+
+        job = results[0]["job"]
+        title = (job.get("title") or "").strip()
+        if not title:
+            return None
+
+        employer = job.get("employer") or {}
+        company = (employer.get("name") or job.get("sourceEmployerName") or "Indeed Employer").strip()
+
+        loc_obj = job.get("location") or {}
+        fmt_obj = loc_obj.get("formatted") or {}
+        location = (fmt_obj.get("long") or fmt_obj.get("short") or "").strip()
+        if not location:
+            loc_parts = [loc_obj.get("city"), loc_obj.get("admin1Code")]
+            location = ", ".join(str(p).strip() for p in loc_parts if p) or str(loc_obj.get("countryCode") or "United States")
+
+        attrs = [a for a in (job.get("attributes") or []) if isinstance(a, dict)]
+        attr_keys = {str(a.get("key") or "") for a in attrs}
+        attr_labels = {str(a.get("label") or "").lower() for a in attrs}
+
+        desc_html = (job.get("description") or {}).get("html") or ""
+        desc = clean_html_text(desc_html)
+
+        is_hybrid = (
+            "PAXZC" in attr_keys
+            or "hybrid" in attr_labels
+            or "hybrid" in location.lower()
+            or "hybrid" in title.lower()
+        )
+        is_remote = (
+            "DSQF7" in attr_keys
+            or "remote" in attr_labels
+            or "remote" in location.lower()
+            or "remote" in title.lower()
+            or "work location: remote" in desc.lower()
+        )
+        if is_remote and not is_hybrid:
+            workplace_type = "remote"
+        elif is_hybrid:
+            workplace_type = "hybrid"
+        else:
+            workplace_type = "onsite"
+
+        sal_min, sal_max = _parse_indeed_graphql_compensation(job.get("compensation"))
+        if sal_min is None and sal_max is None and desc:
+            sal_min, sal_max = extract_salary_range(desc)
+
+        # Strip email invite/auth tokens (`from=jobi2a`, `ad=...`, etc.) to a clean canonical URL,
+        # or prefer external employer ATS URL if viewJobUrl points off-Indeed.
+        canonical_url = f"https://{canonical_sub}.indeed.com/viewjob?jk={jk}"
+        recruit_url = ((job.get("recruit") or {}).get("viewJobUrl") or "").strip()
+        if recruit_url.startswith(("http://", "https://")):
+            r_host = (urlparse(recruit_url).hostname or "").lower()
+            if r_host and "indeed." not in r_host:
+                canonical_url = recruit_url
+
+        return {
+            "title": title,
+            "company": company,
+            "location": location,
+            "workplace_type": workplace_type,
+            "url": canonical_url,
+            "salary_min": sal_min,
+            "salary_max": sal_max,
+            "description": desc[:8000],
+            "source": "indeed",
+        }
+    except Exception as e:
+        logger.debug(f"Indeed GraphQL extraction failed for {url}: {e}")
+        return None
+
+
+def _looks_like_auth_or_bot_interstitial(title: str, desc: str) -> bool:
+    """Detects login/authentication walls or bot interstitials so junk placeholder jobs are never saved."""
+    t = (title or "").strip().lower()
+    d = (desc or "").strip().lower()
+    bad_titles = {
+        "authenticating...",
+        "authenticating",
+        "redirecting...",
+        "redirecting",
+        "sign in",
+        "log in",
+        "login",
+        "just a moment...",
+        "attention required! | cloudflare",
+        "access denied",
+        "security check",
+        "verify you are human",
+    }
+    if t in bad_titles or t.startswith(("sign in to ", "log in to ")):
+        return True
+    if len(d) < 300 and any(
+        phrase in d
+        for phrase in (
+            "redirecting to login",
+            "authenticating...",
+            "verify you are human",
+            "enable javascript and cookies to continue",
+            "sign in to continue",
+        )
+    ):
+        return True
+    return False
 
 
 def extract_salary_range(text: str) -> tuple[Optional[float], Optional[float]]:
@@ -724,15 +994,24 @@ async def extract_generic_job(url: str, html: str, soup: BeautifulSoup) -> Dict[
 
 async def extract_job_from_url(url: str) -> Dict[str, Any]:
     """
-    Extracts structured job details from a URL using direct ATS APIs first (Greenhouse, Lever,
-    Ashby, LinkedIn Guest API), falling back to stealth TLS-impersonated HTML + JSON-LD extraction.
+    Extracts structured job details from a URL using direct ATS / GraphQL APIs first (Indeed,
+    Greenhouse, Lever, Ashby, LinkedIn Guest API), falling back to stealth TLS-impersonated HTML + JSON-LD.
     """
     url_lower = url.lower()
 
-    # Fast-path 1: Direct unauthenticated ATS / Guest APIs (zero bot friction)
+    # Fast-path 1: Direct unauthenticated ATS / GraphQL / Guest APIs (zero bot or auth-redirect friction)
+    if "indeed." in url_lower:
+        in_job = await extract_indeed_job(url)
+        if in_job and in_job.get("title") and not _looks_like_auth_or_bot_interstitial(
+            in_job.get("title", ""), in_job.get("description", "")
+        ):
+            return in_job
+
     if "linkedin.com" in url_lower:
         li_job = await extract_linkedin_guest_job(url)
-        if li_job and li_job.get("description"):
+        if li_job and li_job.get("description") and not _looks_like_auth_or_bot_interstitial(
+            li_job.get("title", ""), li_job.get("description", "")
+        ):
             return li_job
 
     if "greenhouse.io" in url_lower or "gh_jid=" in url_lower:
@@ -753,10 +1032,18 @@ async def extract_job_from_url(url: str) -> Dict[str, Any]:
     soup = BeautifulSoup(html, "html.parser")
 
     if "greenhouse.io" in url_lower:
-        return await extract_greenhouse_job(url, html, soup)
+        result = await extract_greenhouse_job(url, html, soup)
     elif "lever.co" in url_lower:
-        return await extract_lever_job(url, html, soup)
+        result = await extract_lever_job(url, html, soup)
     elif "ashbyhq.com" in url_lower:
-        return await extract_ashby_job(url, html, soup)
+        result = await extract_ashby_job(url, html, soup)
     else:
-        return await extract_generic_job(url, html, soup)
+        result = await extract_generic_job(url, html, soup)
+
+    if _looks_like_auth_or_bot_interstitial(result.get("title", ""), result.get("description", "")):
+        raise ValueError(
+            "Job URL redirected to a login or verification wall instead of a public posting. "
+            "Try pasting the public job posting URL."
+        )
+
+    return result

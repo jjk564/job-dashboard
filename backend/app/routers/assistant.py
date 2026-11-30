@@ -650,6 +650,16 @@ def _urls_roughly_match(tab_url: str, job_url: str, company: str = "") -> bool:
         pt, pj = urlparse(t), urlparse(j)
         host_t = (pt.netloc or "").replace("www.", "")
         host_j = (pj.netloc or "").replace("www.", "")
+
+        # Greenhouse shortener: https://grnh.se/<code> redirects to ...?gh_src=<code> (on company site or greenhouse.io)
+        if host_j == "grnh.se":
+            short_code = pj.path.strip("/").split("/")[0]
+            if short_code and f"gh_src={short_code}" in pt.query:
+                return True
+            company_slug = re.sub(r"[^a-z0-9]", "", (company or "").lower())
+            if company_slug and len(company_slug) >= 4 and company_slug in re.sub(r"[^a-z0-9]", "", host_t + pt.path):
+                return True
+
         same_host = bool(host_t and host_j and host_t == host_j)
         # SmartRecruiters redirects between jobs.smartrecruiters.com and smartr.me
         sr_pair = (

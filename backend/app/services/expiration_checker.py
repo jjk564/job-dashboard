@@ -57,6 +57,33 @@ async def check_job_expiration(
     if not url or not url.startswith(("http://", "https://")):
         return False, None
 
+    # 2a. Indeed GraphQL direct status check (avoids auth-redirect & bot-challenge false positives)
+    if "indeed." in url.lower():
+        try:
+            import json
+            from .job_extractor import extract_indeed_job_key, INDEED_GRAPHQL_URL, INDEED_GRAPHQL_HEADERS
+            jk = extract_indeed_job_key(url)
+            if jk:
+                req_headers = {
+                    **INDEED_GRAPHQL_HEADERS,
+                    "indeed-co": "US",
+                    "indeed-locale": "en-US",
+                }
+                q = f'{{ jobData(jobKeys: [{json.dumps(jk)}]) {{ results {{ job {{ key expired }} }} }} }}'
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    g_resp = await client.post(INDEED_GRAPHQL_URL, headers=req_headers, json={"query": q})
+                if g_resp.status_code == 200:
+                    payload = g_resp.json()
+                    results = ((payload.get("data") or {}).get("jobData") or {}).get("results")
+                    if isinstance(results, list):
+                        if len(results) == 0 or not results[0].get("job"):
+                            return True, "Posting no longer exists on Indeed"
+                        if results[0]["job"].get("expired") is True:
+                            return True, "Posting marked as expired on Indeed"
+                        return False, None
+        except Exception as e:
+            logger.debug("Indeed GraphQL expiration check fallback for %s: %s", url, e)
+
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=HEADERS) as client:
             resp = await client.get(url)
@@ -74,6 +101,8 @@ async def check_job_expiration(
             orig_lower = url.lower()
             final_lower = str(resp.url).lower()
             if "indeed.com/viewjob" in orig_lower and "indeed.com/viewjob" not in final_lower:
+                if "secure.indeed.com" in final_lower or "/auth" in final_lower:
+                    return False, None
                 return True, "Redirected from job posting to search page"
 
             if "ziprecruiter.com/c/" in orig_lower and "/job/" not in final_lower and "/c/" not in final_lower:

@@ -443,10 +443,15 @@ def answer_single_question(
     if any(k in q for k in (
         "refer you", "referred you", "referral name", "who referred", "were you referred",
         "employee referral", "referred by an employee", "referrer",
-    )):
+    )) or re.search(
+        r"\breferred\s+by\b.*\b(?:employee|someone|name|team\s+member|colleague|friend)\b|\blist\s+their\s+name\b",
+        q,
+    ):
         if is_yes_no_options:
             opt = _match_option(options, ["no", "none", "neither"])
             return {"question": q_raw, "answer": opt or "No", "category": "referral", "confidence": "high"}
+        if not required and options is None:
+            return {"question": q_raw, "answer": "", "category": "referral", "confidence": "high"}
         opt = _match_option(options, ["no", "none", "n/a", "neither", "not applicable"])
         return {
             "question": q_raw,
@@ -686,6 +691,14 @@ def answer_single_question(
         }
 
     # 5. Location / Relocation / Country / City / State / Postal / Street
+    if any(k in q for k in ("work environment", "work setting", "preferred work style", "workplace preference")):
+        opt = _match_option(options, ["any of these", "any", "fully remote", "remote", "hybrid", "flexible"])
+        return {
+            "question": q_raw,
+            "answer": opt or "Remote / Hybrid",
+            "category": "location",
+            "confidence": "high",
+        }
     if any(k in q for k in (
         "relocat", "willing to move", "commute to", "work on-site", "work onsite",
         "work in the office", "days a week", "in-office", "in office", "residing in",
@@ -809,7 +822,11 @@ def answer_single_question(
             "confidence": "high",
         }
 
-    if any(k in q for k in ("salary", "compensation", "pay expectation", "desired pay", "hourly rate", "annual base", "expected pay", "base pay")):
+    if any(k in q for k in (
+        "salary", "compensation", "pay expectation", "desired pay", "hourly rate",
+        "annual base", "expected pay", "base pay", "expect to be paid", "expected to be paid",
+        "be paid", "pay range",
+    )):
         if is_yes_no_options:
             opt_yn = _match_option(options, ["yes", "acceptable", "agree"])
             if opt_yn:
