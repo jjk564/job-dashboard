@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Building2, 
@@ -54,6 +54,14 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
   const [checkingExpiration, setCheckingExpiration] = useState(false);
   const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [copiedTrapIdx, setCopiedTrapIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   // Run Autopilot on this single job
   const handleRunJobAutopilot = async () => {
@@ -158,8 +166,16 @@ export const JobDetailDrawer: React.FC<JobDetailDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-950/80 backdrop-blur-sm flex justify-end animate-fadeIn">
-      <div className="w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 overflow-hidden bg-slate-950/80 backdrop-blur-sm flex justify-end animate-fadeIn cursor-pointer"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl cursor-default"
+      >
         {/* Top Header */}
         <div className="px-6 py-4 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center space-x-3">
