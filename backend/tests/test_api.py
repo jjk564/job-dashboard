@@ -1537,6 +1537,26 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         assert gen_by_id["q_cred"]["answer"] == "No"
         assert gen_by_id["q_ssn"]["answer"] == ""
 
+        # 7. Verify multi-question scenario batch produces 5 distinct tailored answers (never repeats same paragraph,
+        #    and "unit tests" does NOT falsely trigger Address Line 2 "unit"!)
+        scenario_res = await ac.post(
+            "/api/assistant/generate-answers",
+            json={
+                "fields": [
+                    {"id": "m1", "label": "Please describe a more technical challenging project and associated software engineering activities. What tradeoffs did you choose?", "field_type": "textarea"},
+                    {"id": "m2", "label": "A GenAI feature for an internal product is stuck at 20% adoption. The Product Manager wants more features. Leadership wants mandates. What do you do?", "field_type": "textarea"},
+                    {"id": "m3", "label": "We have a production bug in a new AI-first external product. The agent suggests a 200-line refactor. There are 2 hours until a critical client demo. Ship it?", "field_type": "textarea"},
+                    {"id": "m4", "label": "An AI agent has just submitted a 500-line Pull Request that passes all existing unit tests. Describe your process for reviewing this code to ensure there are no subtle logic drifts or lazy patterns.", "field_type": "textarea"},
+                    {"id": "m5", "label": "You've noticed the AI agent is repeatedly making the same mistake. Instead of fixing the code manually, how would you fix the agent's mental model for future iterations?", "field_type": "textarea"},
+                ],
+            },
+        )
+        assert scenario_res.status_code == 200
+        s_answers = [a["answer"] for a in scenario_res.json()["answers"]]
+        assert len(set(s_answers)) == 5
+        assert all(len(a) > 200 for a in s_answers)
+        assert all(".." not in a for a in s_answers)
+
 
 
 

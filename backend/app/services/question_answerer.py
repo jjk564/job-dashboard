@@ -779,8 +779,14 @@ def answer_single_question(
             "confidence": "high" if zip_val else "manual_needed",
         }
 
-    # Optional Address Line 2 / Apt / Suite (skip silently if not required)
-    if re.search(r"\baddress\s*(?:line\s*)?2\b|\b(?:apt|apartment|suite|unit|bldg)\b", q):
+    # Optional Address Line 2 / Apt / Suite (skip silently if not required; never match "unit tests" or essays!)
+    if (
+        ftype != "textarea"
+        and len(q) <= 55
+        and "unit test" not in q
+        and "business unit" not in q
+        and re.search(r"\baddress\s*(?:line\s*)?2\b|\b(?:apt|apartment|suite|unit|bldg)\b", q)
+    ):
         addr2_val = (profile_data.get("address_line_2") or "").strip()
         return {
             "question": q_raw,
@@ -1785,14 +1791,68 @@ def generate_tailored_answer_for_question(
         return proj_dict["title"].split("—")[0].split("(")[0].strip()
 
     proj1_name = _short_proj_name(top_proj)
-    proj1_detail = (top_proj or {}).get("first_sentence") or "architected a production-grade Python/FastAPI and React/TypeScript platform"
+    proj1_detail = ((top_proj or {}).get("first_sentence") or "architected a production-grade Python/FastAPI and React/TypeScript platform").rstrip(".")
     proj2_name = _short_proj_name(second_proj)
-    proj2_detail = (second_proj or {}).get("first_sentence") or ""
+    proj2_detail = ((second_proj or {}).get("first_sentence") or "").rstrip(".")
 
     is_short_input = (ftype != "textarea") and len(q_raw) < 70 and not any(w in q_low for w in ("describe", "explain", "tell us", "why", "how have", "what excites", "what interests", "share"))
 
-    # 5a. AI / LLM / Agent / Automation / Product Engineering prompts
-    if any(k in q_low for k in ("ai", "llm", "agent", "prompt", "automation", "automate", "generative", "machine learning", "ml", "ai product")):
+    # 5a. Scenario-Specific Engineering & AI-Product Prompts (evaluated BEFORE generic AI/software buckets!)
+
+    # Scenario 1: Low feature adoption / PM wants more features / Leadership wants mandates
+    if (
+        any(k in q_low for k in ("adoption", "mandate", "mandates", "low usage", "aren't using", "not using"))
+        and any(k in q_low for k in ("feature", "product", "leadership", "manager", "users", "genai", "ai"))
+    ):
+        ans = (
+            "I would push back on both shipping more features and issuing top-down mandates until we diagnose why 80% of users are staying away. "
+            "First, I'd pair usage telemetry (drop-off points, latency, error/fallback rates, and repeat usage) with quick 15-minute interviews across both the 20% power users and non-adopters to isolate the real friction—whether it's workflow disruption, output trust/accuracy, discoverability, or slow response times. "
+            "Adding features onto a workflow people don't trust only increases bloat, while mandates create shadow workarounds and resentment. "
+            "Instead, I'd align the PM and leadership around a focused 1–2 week experiment fixing the #1 friction point (for example, embedding the AI directly into users' existing workflow with transparent citations/undo controls) and measure whether organic repeat usage climbs before expanding scope."
+        )
+    # Scenario 2: Production bug + risky AI refactor + tight demo/deadline ("Ship it?")
+    elif (
+        any(k in q_low for k in ("production bug", "prod bug", "refactor", "ship it", "hotfix"))
+        and any(k in q_low for k in ("demo", "hours", "deadline", "client", "refactor", "production", "ship"))
+    ):
+        ans = (
+            "No—I would not ship an unvetted 200-line AI-suggested refactor two hours before a critical client demo. "
+            "Large refactors under time pressure introduce unpredictable regressions across unrelated paths, and an AI agent optimizing for cleanliness often misses subtle production invariants. "
+            "Instead, I'd reproduce the bug deterministically, isolate the smallest surgical fix (or a safe feature-flag/graceful fallback) that resolves the failure mode without expanding blast radius, verify it with a targeted regression test against the exact demo flow, and confirm clean rollback readiness. "
+            "Once the demo succeeds, I'd evaluate the 200-line refactor properly in a separate PR with thorough code review, edge-case tests, and staging verification."
+        )
+    # Scenario 3: Reviewing a large AI-generated PR that passes existing unit tests (logic drift / lazy patterns)
+    elif (
+        any(k in q_low for k in ("pull request", "reviewing this code", "code review", "logic drift", "lazy pattern", "passes all existing unit tests", "500-line"))
+    ):
+        ans = (
+            "Passing existing unit tests is only a baseline—unit tests can miss new edge cases, or worse, an AI agent can satisfy them with brittle workarounds. "
+            "I review large AI PRs top-down: first checking the architectural diff and invariants (data contracts, state transitions, error boundaries, and security/auth checks) before reading line-by-line. "
+            "I specifically hunt for common AI failure modes: silent exception swallowing, overly broad try/except blocks, duplicated logic instead of reusing existing helpers, hallucinated defaults, N+1 queries, race conditions, and tests that mock away the real behavior. "
+            "Finally, I run targeted adversarial edge-case inputs locally (empty/malformed payloads, retries, concurrency), verify diffs don't silently alter unrelated contracts, and ask for the PR to be split into smaller, cohesive commits if it mixes refactoring with behavior changes."
+        )
+    # Scenario 4: Fixing an AI agent's repeated mistakes / mental model / harness engineering
+    elif (
+        any(k in q_low for k in ("same mistake", "repeatedly making", "mental model", "future iterations", "agent's mental model", "prevent the agent"))
+    ):
+        ans = (
+            "When an AI agent repeats the same mistake, fixing the output manually only treats the symptom—you have to fix the context and feedback loop shaping the agent's decisions. "
+            "First, I inspect the trajectory to find the root cause: missing repo conventions, ambiguous specs, stale examples in context, or lack of deterministic verification. "
+            "Then I encode the invariant where the agent reliably reads it (persistent project rules like AGENTS.md, concise few-shot counter-examples showing the anti-pattern vs. preferred pattern, and structured schemas), and pair it with an automated guardrail—a linter rule, type check, or regression test—so the agent gets immediate, unambiguous failure feedback if it tries the bad pattern again. "
+            "Finally, I add that failure case to a lightweight eval suite so future prompt or model updates don't silently regress."
+        )
+    # Scenario 5: Technically challenging project + creative solutions + engineering tradeoffs
+    elif (
+        any(k in q_low for k in ("challenging project", "technical challenge", "creative solution", "tradeoff", "trade-off", "tradeoffs", "most complex"))
+    ):
+        ans = (
+            f"One of my most technically challenging projects was building {proj1_name}, where I {proj1_detail[0].lower() + proj1_detail[1:] if proj1_detail else 'engineered an end-to-end full-stack platform'}. "
+            "A major technical hurdle in my JobPulse automation platform was reliably interacting with heterogeneous, dynamically hydrated web forms (nested Shadow DOM web components, cross-origin iframes, React controlled inputs, and async loading overlays) without triggering bot-detection or interfering with native browser security checks. "
+            "Rather than relying on brittle headless scrapers, I built a Manifest V3 Chrome Extension paired with a local FastAPI backend and deep Shadow DOM traversal, using native editing events and state-signature tracking so frameworks stayed in sync. "
+            "The key tradeoff was choosing a local-first architecture (127.0.0.1 loopback + SQLite WAL + human-in-the-loop review) over a cloud-hosted headless service: that traded away remote background execution, but delivered zero credential leakage, native browser compatibility, and deterministic 35-test Pytest/Playwright reliability."
+        )
+    # 5b. General AI / LLM / Agent / Automation / Product Engineering background prompts
+    elif any(k in q_low for k in ("ai", "llm", "agent", "prompt", "automation", "automate", "generative", "machine learning", "ml", "ai product")):
         ans = (
             f"I build end-to-end AI-assisted products and workflow automation using Python, FastAPI, React, TypeScript, and SQLite. "
             f"Most recently, I created JobPulse—an autonomous job-search copilot and Manifest V3 Chrome Extension with multi-board scraping, "
@@ -1801,7 +1861,7 @@ def generate_tailored_answer_for_question(
             f"At Hyperice, I also model IT workflow automation with Microsoft Dynamics 365 CRM and Power Automate, which gives me practical "
             f"instincts for shipping reliable, user-facing AI tools for {company}'s {job_title} team."
         )
-    # 5b. Debugging / Challenge / Difficult Problem / Failure / Architecture prompts
+    # 5c. Debugging / Challenge / Difficult Problem / Failure / Architecture prompts
     elif any(k in q_low for k in ("challenge", "challenging", "difficult", "problem", "bug", "debug", "failure", "mistake", "obstacle", "complex", "architected", "built")):
         ans = (
             f"One of the most complex technical challenges I solved was building {proj1_name}, where I {proj1_detail[0].lower() + proj1_detail[1:] if proj1_detail else 'engineered an end-to-end system'}. "
@@ -1877,6 +1937,24 @@ async def generate_answers_for_unanswered_fields(
     llm_answers: Dict[str, str] = {}
     gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     openai_key = os.environ.get("OPENAI_API_KEY")
+    # Also check backend/.env so adding a key doesn't require restarting the shell
+    if not (gemini_key or openai_key):
+        env_path = BASE_DIR / ".env"
+        if env_path.exists():
+            try:
+                for ln in env_path.read_text(encoding="utf-8").splitlines():
+                    ln = ln.strip()
+                    if not ln or ln.startswith("#") or "=" not in ln:
+                        continue
+                    k, v = ln.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v and not gemini_key:
+                        gemini_key = v
+                    elif k == "OPENAI_API_KEY" and v and not openai_key:
+                        openai_key = v
+            except Exception:
+                pass
 
     if gemini_key or openai_key:
         resume_excerpt = (profile_data.get("master_resume_text") or profile_data.get("summary") or "")[:3500]
@@ -1943,6 +2021,7 @@ async def generate_answers_for_unanswered_fields(
                 logger.warning(f"LLM screening-answer generation failed, using local synthesizer: {e}")
 
     out: List[Dict[str, Any]] = []
+    used_long_answers: set = set()
     for fld in fields:
         fid = str(fld.get("id") or "")
         lbl = fld.get("label") or ""
@@ -1975,10 +2054,26 @@ async def generate_answers_for_unanswered_fields(
             field_type=ftype,
             required=req,
         )
+        ans_text = (gen.get("answer") or "").strip()
+        # Never paste the exact same long paragraph into multiple distinct essay/textarea questions!
+        if ftype == "textarea" and len(ans_text) > 90:
+            norm_key = " ".join(ans_text.lower().split())[:160]
+            if norm_key in used_long_answers:
+                out.append({
+                    "id": fid,
+                    "label": lbl,
+                    "answer": "",
+                    "confidence": "manual_needed",
+                    "category": "custom",
+                    "source": "skipped_duplicate",
+                })
+                continue
+            used_long_answers.add(norm_key)
+
         out.append({
             "id": fid,
             "label": lbl,
-            "answer": gen.get("answer", ""),
+            "answer": ans_text,
             "confidence": gen.get("confidence", "manual_needed"),
             "category": gen.get("category", "ai_generated"),
             "source": gen.get("source", "resume_synthesizer"),

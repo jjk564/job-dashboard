@@ -1507,16 +1507,17 @@
     const elById = new Map();
     let seq = 0;
 
-    // 1. Collect currently empty visible inputs, textareas, selects
+    // 1. Collect currently empty (or previously AI-drafted, unedited) visible inputs, textareas, selects
     const controls = collectVisibleFormControls(scopeRoot);
     for (const el of controls) {
       const tag = el.tagName.toLowerCase();
       const inpType = (el.getAttribute('type') || 'text').toLowerCase();
-      if ((tag === 'input' || tag === 'textarea') && (el.value || '').trim()) continue;
+      const isOldAiDraft = el.dataset?.jpAiDraft === 'true';
+      if ((tag === 'input' || tag === 'textarea') && (el.value || '').trim() && !isOldAiDraft) continue;
       if (tag === 'select') {
         const selOpt = el.options[el.selectedIndex];
         const selTxt = (selOpt?.text || '').trim().toLowerCase();
-        if (el.value && selTxt && !isPlaceholderOnly(selTxt)) continue;
+        if (el.value && selTxt && !isPlaceholderOnly(selTxt) && !isOldAiDraft) continue;
       }
       const rawLabel = extractLabel(el);
       const label = rawLabel.replace(/\*/g, '').trim();
@@ -1627,6 +1628,13 @@
               stillManual.push(meta.label); continue;
             }
             setNativeValue(meta.el, valToSet, false);
+            try {
+              meta.el.dataset.jpAiDraft = 'true';
+              if (!meta.el.__jpAiDraftListener) {
+                meta.el.__jpAiDraftListener = true;
+                meta.el.addEventListener('input', () => { delete meta.el.dataset.jpAiDraft; }, { once: true });
+              }
+            } catch (_) {}
             highlightAiDraft(meta.el, meta.label);
             generatedCount++;
           } else if (meta.kind === 'select') {
