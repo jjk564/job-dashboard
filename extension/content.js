@@ -13,6 +13,21 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let isFilling = false;
   let lastMatchedCtx = null;
+  let stateHref = window.location.href;
+  let uploadedKindsForHref = new Set();
+  let seenFieldSigsForHref = new Set();
+  let autoStepFillsForHref = 0;
+  let lastAutoFillCompletedAt = 0;
+
+  function syncPerHrefState() {
+    if (window.location.href !== stateHref) {
+      stateHref = window.location.href;
+      uploadedKindsForHref = new Set();
+      seenFieldSigsForHref = new Set();
+      autoStepFillsForHref = 0;
+      lastAutoFillCompletedAt = 0;
+    }
+  }
 
   function isExtensionContextValid() {
     try {
@@ -211,13 +226,28 @@
   function isPageBusyWithOverlay() {
     if (document.body?.getAttribute('aria-busy') === 'true') return true;
     const busyEls = querySelectorAllDeep(
-      '[aria-busy="true"], .blockUI, .blockOverlay, .loading-overlay, .ukg-spinner, .us-loading, .k-loading-mask, .k-loading-image, [data-automation*="loading"], [class*="loading-mask"], [class*="page-loader"]'
+      '[aria-busy="true"], .blockUI, .blockOverlay, .loading-overlay, .loading-indicator, .ukg-spinner, .us-loading, .us-overlay, .k-loading-mask, .k-loading-image, .modal-backdrop, [data-automation*="loading"], [class*="loading-mask"], [class*="loading-overlay"], [class*="page-loader"], [class*="busy-overlay"]'
     );
-    return busyEls.some(isVisible);
+    if (busyEls.some(isVisible)) return true;
+    // Detect UKG / UltiPro full-page dimmed scrims (fixed/absolute translucent overlay covering most of viewport)
+    try {
+      const vw = window.innerWidth || 1000;
+      const vh = window.innerHeight || 700;
+      const scrims = document.querySelectorAll('[class*="overlay" i], [class*="spinner" i], [class*="loader" i], [class*="mask" i], [class*="scrim" i], [class*="wait" i]');
+      for (const s of scrims) {
+        if (!isVisible(s)) continue;
+        if (s.id === 'jobpulse-native-hud' || s.closest?.('#jobpulse-native-hud')) continue;
+        const st = window.getComputedStyle(s);
+        if (st.position !== 'fixed' && st.position !== 'absolute') continue;
+        const r = s.getBoundingClientRect();
+        if (r.width >= vw * 0.65 && r.height >= vh * 0.55) return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
-  async function waitForOverlayToClear(maxMs = 3500) {
-    await sleep(300);
+  async function waitForOverlayToClear(maxMs = 3500, initialDelayMs = 300) {
+    await sleep(initialDelayMs);
     const started = Date.now();
     while (Date.now() - started < maxMs) {
       if (!isPageBusyWithOverlay()) return;
@@ -405,10 +435,16 @@
   }
 
   function isAutocompleteInput(el) {
+    const ariaControls = (el.getAttribute('aria-controls') || '').toLowerCase();
+    const hasListboxControls = Boolean(
+      ariaControls &&
+      !/(error|invalid|help|hint|desc|msg|message|alert|tooltip|feedback)/i.test(ariaControls) &&
+      (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-expanded') !== null || el.getAttribute('aria-haspopup'))
+    );
     return Boolean(
       el.getAttribute('role') === 'combobox' ||
       el.getAttribute('aria-autocomplete') ||
-      el.getAttribute('aria-controls') ||
+      hasListboxControls ||
       el.type === 'search' ||
       closestDeep(el, 'spl-autocomplete, [class*="autocomplete"], [data-test*="location"], [data-test*="city"]')
     );
@@ -568,8 +604,14 @@
       resumeInput = fileInputs.find((i) => i !== coverInput) || fileInputs[0];
     }
 
-    async function setPdf(inputEl, pdfUrl, filename) {
+    async function setPdf(inputEl, pdfUrl, filename, kind) {
       if (!inputEl || !pdfUrl) return false;
+      syncPerHrefState();
+      // Never re-upload the same resume/cover letter on the same page!
+      // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
+      // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
+      if (kind && uploadedKindsForHref.has(kind)) return false;
+      if (inputEl.__jpUploaded) return false;
       if (inputEl.files && inputEl.files.length > 0) return false;
       const res = await sendBg({ type: 'FETCH_PDF', url: pdfUrl });
       if (!res.ok || !res.base64) return false;
@@ -580,6 +622,8 @@
       const dt = new DataTransfer();
       dt.items.add(file);
       inputEl.files = dt.files;
+      inputEl.__jpUploaded = true;
+      if (kind) uploadedKindsForHref.add(kind);
       inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       inputEl.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       const host = getShadowHost(inputEl);
@@ -590,10 +634,10 @@
     }
 
     if (resumeInput && job.resume_pdf_url) {
-      if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf')) uploaded++;
+      if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf', 'resume')) uploaded++;
     }
     if (coverInput && job.cover_letter_pdf_url && !hasCoverTextarea) {
-      if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf')) uploaded++;
+      if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover')) uploaded++;
     }
     return uploaded;
   }
@@ -884,11 +928,12 @@
 
     // 0. Attach tailored Resume & Cover Letter PDFs FIRST!
     //    On ATS platforms with auto-resume parsers (UKG/UltiPro, Workday, SmartRecruiters), uploading the PDF
-    //    triggers a brief white loading scrim & auto-fills/re-renders fields; doing this FIRST prevents the
-    //    ATS parser from flashing over or overwriting the fields we fill next!
+    //    triggers a loading scrim & auto-fills/re-renders fields; doing this ONCE and waiting for the scrim
+    //    to clear prevents the ATS parser from overwriting Address/Zip fields we fill next!
+    syncPerHrefState();
     const filesAttached = await attachFiles(job, scopeRoot);
     if (filesAttached > 0) {
-      await waitForOverlayToClear(3500);
+      await waitForOverlayToClear(6000, 750);
     }
 
     // 1. Collect native & Shadow DOM inputs, textareas, selects (scoped to active apply modal if open!)
@@ -1405,12 +1450,21 @@
     // Add files attached in Step 0 to total count
     filledCount += filesAttached;
 
-    // Mark all currently mounted controls & groups as seen so multi-step wizard transitions only trigger on newly mounted steps
-    controls.forEach((el) => { el.__jpSeen = true; });
-    comboControls.forEach((el) => { el.__jpSeen = true; });
-    checkboxes.forEach((el) => { el.__jpSeen = true; });
-    allRadios.forEach((el) => { el.__jpSeen = true; });
-    querySelectorAllDeep('[role="radiogroup"], spl-radio-group, [role="radio"]').forEach((el) => { el.__jpSeen = true; });
+    // Mark all currently mounted controls & groups as seen (both by node reference AND by stable signature)
+    // so KnockoutJS / React DOM re-renders on the same page (e.g. UKG/UltiPro Zip/Address/Work Experience)
+    // never re-trigger infinite watchTimer loops, while genuine multi-step wizard transitions still fire!
+    const markControlSeen = (el) => {
+      if (!el) return;
+      el.__jpSeen = true;
+      const sig = getControlSignature(el);
+      if (sig) seenFieldSigsForHref.add(sig);
+    };
+    controls.forEach(markControlSeen);
+    comboControls.forEach(markControlSeen);
+    checkboxes.forEach(markControlSeen);
+    allRadios.forEach(markControlSeen);
+    querySelectorAllDeep('[role="radiogroup"], spl-radio-group, [role="radio"]').forEach(markControlSeen);
+    lastAutoFillCompletedAt = Date.now();
 
     // Clear focus so user can immediately click CAPTCHAs / Submit
     if (document.activeElement && document.activeElement.blur) {
@@ -1726,15 +1780,37 @@
     return initOnPage(true);
   };
 
+  function getControlSignature(el) {
+    if (!el) return '';
+    const tag = (el.tagName || '').toLowerCase();
+    const type = (el.getAttribute?.('type') || '').toLowerCase();
+    const nameOrId = (el.getAttribute?.('name') || el.id || el.getAttribute?.('data-test') || el.getAttribute?.('data-automation-id') || '').toLowerCase().trim();
+    const lbl = extractLabel(el).replace(/\*/g, '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!nameOrId && !lbl) return '';
+    return `${tag}|${type}|${nameOrId}|${lbl}`;
+  }
+
   function hasNewlyMountedFormStep() {
+    syncPerHrefState();
     if (isPageBusyWithOverlay()) return false;
+    if (autoStepFillsForHref >= 3) return false;
+    if (Date.now() - lastAutoFillCompletedAt < 4000) return false;
     const scope = getActiveFormScope();
-    const newInputs = collectVisibleFormControls(scope).filter((el) => !el.__jpSeen && !(el.value || '').trim());
+    const isGenuinelyNew = (el) => {
+      if (el.__jpSeen) return false;
+      const sig = getControlSignature(el);
+      if (sig && seenFieldSigsForHref.has(sig)) {
+        el.__jpSeen = true;
+        return false;
+      }
+      return true;
+    };
+    const newInputs = collectVisibleFormControls(scope).filter((el) => isGenuinelyNew(el) && !(el.value || '').trim());
     const newRadios = querySelectorAllDeep('input[type="radio"], [role="radiogroup"], spl-radio-group, ukg-radio-group, [role="radio"]', scope).filter(
-      (el) => isControlOrHostVisible(el) && !el.__jpSeen && !(el.closest && el.closest('#jobpulse-native-hud'))
+      (el) => isControlOrHostVisible(el) && isGenuinelyNew(el) && !(el.closest && el.closest('#jobpulse-native-hud'))
     );
     const newCombos = querySelectorAllDeep('.ant-select, input.select__input, .select__control input[role="combobox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, div[role="combobox"], button[role="combobox"]', scope).filter(
-      (el) => isControlOrHostVisible(el) && !el.__jpSeen && !(el.closest && el.closest('#jobpulse-native-hud')) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el)
+      (el) => isControlOrHostVisible(el) && isGenuinelyNew(el) && !(el.closest && el.closest('#jobpulse-native-hud')) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el)
     );
     return (newInputs.length + newRadios.length + newCombos.length) > 0;
   }
@@ -1772,6 +1848,7 @@
     if (isFilling) return;
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
+      syncPerHrefState();
       initOnPage(false).catch(() => {});
       return;
     }
@@ -1779,6 +1856,7 @@
       const activeTag = document.activeElement?.tagName?.toLowerCase() || '';
       if (activeTag === 'input' || activeTag === 'textarea') return;
       if (hasNewlyMountedFormStep()) {
+        autoStepFillsForHref++;
         isFilling = true;
         try {
           await sleep(500);
