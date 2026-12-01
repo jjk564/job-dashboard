@@ -40,6 +40,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           body: JSON.stringify(msg.payload),
         });
         sendResponse({ ok: true, data });
+      } else if (msg.type === 'GENERATE_ANSWERS') {
+        const data = await apiJson('/api/assistant/generate-answers', {
+          method: 'POST',
+          body: JSON.stringify(msg.payload),
+        });
+        sendResponse({ ok: true, data });
       } else if (msg.type === 'FETCH_PDF') {
         const b64 = await fetchPdfBase64(msg.url);
         sendResponse({ ok: true, base64: b64 });

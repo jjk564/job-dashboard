@@ -1487,6 +1487,56 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         )
         assert future_nda["answer"] == "Yes"
 
+        # 6. Verify /api/assistant/generate-answers generates tailored, resume-grounded answers
+        #    for unanswered screening questions while refusing to fabricate SSNs or unheld credentials
+        gen_res = await ac.post(
+            "/api/assistant/generate-answers",
+            json={
+                "fields": [
+                    {
+                        "id": "q_ai",
+                        "label": "Tell us about an AI or automation product you have built from scratch.",
+                        "field_type": "textarea",
+                        "required": True,
+                    },
+                    {
+                        "id": "q_collab",
+                        "label": "Describe how you collaborate with cross-functional teams or stakeholders.",
+                        "field_type": "textarea",
+                        "required": True,
+                    },
+                    {
+                        "id": "q_py_yn",
+                        "label": "Do you have hands-on experience building APIs with Python?",
+                        "options": ["Yes", "No"],
+                        "field_type": "select",
+                        "required": True,
+                    },
+                    {
+                        "id": "q_cred",
+                        "label": "Are you currently a Fellow of the Society of Actuaries (FSA)?",
+                        "options": ["Yes", "No"],
+                        "field_type": "select",
+                        "required": True,
+                    },
+                    {
+                        "id": "q_ssn",
+                        "label": "Social Security Number",
+                        "field_type": "text",
+                        "required": True,
+                    },
+                ],
+            },
+        )
+        assert gen_res.status_code == 200
+        gen_by_id = {a["id"]: a for a in gen_res.json()["answers"]}
+        assert len(gen_by_id["q_ai"]["answer"]) > 80
+        assert "python" in gen_by_id["q_ai"]["answer"].lower() or "jobpulse" in gen_by_id["q_ai"]["answer"].lower()
+        assert len(gen_by_id["q_collab"]["answer"]) > 80
+        assert gen_by_id["q_py_yn"]["answer"] == "Yes"
+        assert gen_by_id["q_cred"]["answer"] == "No"
+        assert gen_by_id["q_ssn"]["answer"] == ""
+
 
 
 

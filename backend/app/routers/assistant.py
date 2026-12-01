@@ -25,7 +25,11 @@ from ..services.matcher import analyze_job_fit
 from ..services.ai_generator import generate_ai_document
 from ..services.browser_assistant import launch_assisted_application, launch_speedrun_queue
 from ..services.bot_trap_detector import detect_bot_traps, merge_bot_traps
-from ..services.question_answerer import PACKETS_DIR, answer_single_question
+from ..services.question_answerer import (
+    PACKETS_DIR,
+    answer_single_question,
+    generate_answers_for_unanswered_fields,
+)
 
 router = APIRouter(prefix="/api/assistant", tags=["Assistant"])
 
@@ -881,6 +885,44 @@ async def answer_form_fields_batch(
         "answers": results,
         "bot_traps": merged_traps,
     }
+
+
+@router.post("/generate-answers")
+async def generate_answers_for_remaining_fields(
+    req: AnswerFieldsRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Generates tailored, resume-grounded draft answers for unanswered / custom screening questions
+    (textareas, custom text inputs, Yes/No skill checks, proficiency/years dropdowns).
+    """
+    from ..services.autopilot import ensure_candidate_profile
+
+    profile_dict, skills = await ensure_candidate_profile(db)
+    job_obj: Optional[Job] = None
+    if req.job_id:
+        r = await db.execute(select(Job).where(Job.id == req.job_id))
+        job_obj = r.scalars().first()
+    job_dict = job_obj.to_dict() if job_obj else {"url": req.url or "", "title": "", "company": ""}
+
+    fields_payload = [
+        {
+            "id": fld.id,
+            "label": fld.label,
+            "options": fld.options,
+            "field_type": fld.field_type,
+            "required": fld.required,
+        }
+        for fld in req.fields
+    ]
+    generated = await generate_answers_for_unanswered_fields(
+        fields=fields_payload,
+        job_data=job_dict,
+        profile_data=profile_dict,
+        candidate_skills=skills,
+        page_text=req.page_text or "",
+    )
+    return {"answers": generated}
 
 
 @router.post("/active-autofill/action")

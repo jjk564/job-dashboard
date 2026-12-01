@@ -526,6 +526,15 @@
     } catch (_) {}
   }
 
+  function highlightAiDraft(el, label) {
+    try {
+      const box = closestDeep(el, '[role="radiogroup"], .select__control, .ant-select, fieldset, spl-input, spl-textarea, spl-select, spl-autocomplete') || el;
+      box.style.outline = '2px dashed #a855f7';
+      box.style.outlineOffset = '2px';
+      box.title = `JobPulse AI Draft — review before submitting: ${label}`;
+    } catch (_) {}
+  }
+
   async function trySelectAutocompleteSuggestion(el, answerText) {
     if (!isAutocompleteInput(el)) return;
 
@@ -1484,6 +1493,261 @@
     };
   }
 
+  function isOptionalBlankNoiseLabel(label) {
+    const low = (label || '').replace(/\*/g, '').trim().toLowerCase();
+    return (
+      /^(?:name\s+)?(?:prefix|salutation|suffix|middle(?:\s+(?:name|initial))?|former\s+name|maiden\s+name|previous\s+name|address\s*(?:line\s*)?2|apt|apartment|suite|unit|secondary\s+phone|alternate\s+phone|other\s+phone|phone\s+ext(?:ension)?|twitter|x\s+handle|instagram|facebook|dribbble|behance)\b/.test(low)
+    );
+  }
+
+  async function runGenerateUnanswered(ctxData) {
+    const job = ctxData?.job || null;
+    const scopeRoot = getActiveFormScope();
+    const fieldsMeta = [];
+    const elById = new Map();
+    let seq = 0;
+
+    // 1. Collect currently empty visible inputs, textareas, selects
+    const controls = collectVisibleFormControls(scopeRoot);
+    for (const el of controls) {
+      const tag = el.tagName.toLowerCase();
+      const inpType = (el.getAttribute('type') || 'text').toLowerCase();
+      if ((tag === 'input' || tag === 'textarea') && (el.value || '').trim()) continue;
+      if (tag === 'select') {
+        const selOpt = el.options[el.selectedIndex];
+        const selTxt = (selOpt?.text || '').trim().toLowerCase();
+        if (el.value && selTxt && !isPlaceholderOnly(selTxt)) continue;
+      }
+      const rawLabel = extractLabel(el);
+      const label = rawLabel.replace(/\*/g, '').trim();
+      if (!label || label.length < 2) continue;
+      const host = getShadowHost(el);
+      const isReq = Boolean(
+        el.required ||
+        el.getAttribute('aria-required') === 'true' ||
+        host?.hasAttribute?.('required') ||
+        rawLabel.includes('*')
+      );
+      if (!isReq && isOptionalBlankNoiseLabel(label)) continue;
+
+      const fid = `g_${seq++}`;
+      elById.set(fid, { kind: tag, el, inpType, label });
+      const options = tag === 'select'
+        ? Array.from(el.options).map((o) => o.text.trim()).filter(Boolean)
+        : null;
+      fieldsMeta.push({
+        id: fid,
+        label,
+        options,
+        field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : 'text') : tag,
+        required: isReq,
+      });
+    }
+
+    // 2. Collect unchecked native radio groups
+    const radioGroups = new Map();
+    const allRadios = querySelectorAllDeep('input[type="radio"]', scopeRoot).filter((r) => !(r.closest && r.closest('#jobpulse-native-hud')));
+    allRadios.forEach((r) => {
+      const grpContainer = closestDeep(r, 'fieldset, [role="radiogroup"], spl-radio-group, [class*="radio-group"], [data-test*="radio"]');
+      const groupKey = grpContainer ? (grpContainer.__jpRadioGroupKey || (grpContainer.__jpRadioGroupKey = `grc_${seq++}`)) + '__' + (r.name || '') : (r.name || `grg_${seq++}`);
+      if (!radioGroups.has(groupKey)) radioGroups.set(groupKey, []);
+      radioGroups.get(groupKey).push(r);
+    });
+    for (const [, radios] of radioGroups.entries()) {
+      if (radios.some((r) => r.checked)) continue;
+      const opts = radios.map((r) => getRadioOptionLabel(r));
+      const fs = closestDeep(radios[0], 'fieldset, [role="radiogroup"], spl-radio-group') || findLowestCommonAncestorDeep(radios);
+      const prompt = extractRadioGroupPrompt(fs, radios, opts);
+      if (!prompt) continue;
+      const fid = `gr_${seq++}`;
+      elById.set(fid, { kind: 'radio_group', radios, opts, label: prompt });
+      fieldsMeta.push({
+        id: fid,
+        label: prompt,
+        options: opts.filter(Boolean),
+        field_type: 'radio',
+        required: radios.some((r) => r.required || r.getAttribute('aria-required') === 'true'),
+      });
+    }
+
+    // 3. Collect unchecked custom button-radio groups
+    const btnRadioGroups = querySelectorAllDeep('[role="radiogroup"], spl-radio-group', scopeRoot).filter((g) => (
+      isControlOrHostVisible(g) &&
+      !(g.closest && g.closest('#jobpulse-native-hud')) &&
+      querySelectorAllDeep('input[type="radio"]', g).length === 0
+    ));
+    for (const grp of btnRadioGroups) {
+      const btns = querySelectorAllDeep('button, [role="radio"], spl-radio', grp).filter(isControlOrHostVisible);
+      if (btns.length < 2 || btns.length > 10) continue;
+      if (btns.some((b) => b.getAttribute('aria-checked') === 'true' || b.getAttribute('aria-pressed') === 'true' || b.dataset?.selected === 'true')) continue;
+      const opts = btns.map((b) => getRadioOptionLabel(b));
+      const prompt = extractRadioGroupPrompt(grp, btns, opts);
+      if (!prompt) continue;
+      const fid = `gbr_${seq++}`;
+      elById.set(fid, { kind: 'button_radio_group', buttons: btns, opts, label: prompt });
+      fieldsMeta.push({
+        id: fid,
+        label: prompt,
+        options: opts.filter(Boolean),
+        field_type: 'radio',
+        required: grp.getAttribute('aria-required') === 'true' || grp.hasAttribute?.('required'),
+      });
+    }
+
+    let generatedCount = 0;
+    const stillManual = [];
+
+    if (fieldsMeta.length > 0) {
+      const pageText = extractDeepText(document, 10000);
+      const genResp = await sendBg({
+        type: 'GENERATE_ANSWERS',
+        payload: {
+          job_id: job?.id || null,
+          url: window.location.href,
+          fields: fieldsMeta,
+          page_text: pageText,
+        },
+      });
+      if (genResp.ok && genResp.data && Array.isArray(genResp.data.answers)) {
+        for (const item of genResp.data.answers) {
+          const meta = elById.get(item.id);
+          if (!meta) continue;
+          const ans = (item.answer || '').trim();
+          if (!ans) {
+            stillManual.push(meta.label);
+            continue;
+          }
+          if (meta.kind === 'input' || meta.kind === 'textarea') {
+            let valToSet = ans;
+            if (meta.inpType === 'number') {
+              valToSet = ans.split('-')[0].replace(/[^0-9.]/g, '');
+              if (!valToSet) { stillManual.push(meta.label); continue; }
+            }
+            if (meta.inpType === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(valToSet)) {
+              stillManual.push(meta.label); continue;
+            }
+            setNativeValue(meta.el, valToSet, false);
+            highlightAiDraft(meta.el, meta.label);
+            generatedCount++;
+          } else if (meta.kind === 'select') {
+            const opts = Array.from(meta.el.options);
+            const ansLow = ans.toLowerCase();
+            const match = opts.find((o) => o.text.trim().toLowerCase() === ansLow)
+              || opts.find((o) => {
+                const t = o.text.trim().toLowerCase();
+                return t && (t.includes(ansLow) || ansLow.includes(t));
+              });
+            if (match) {
+              const selWin = meta.el.ownerDocument?.defaultView || window;
+              const selSetter = Object.getOwnPropertyDescriptor(selWin.HTMLSelectElement.prototype, 'value')?.set;
+              if (selSetter) selSetter.call(meta.el, match.value);
+              else meta.el.value = match.value;
+              meta.el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              meta.el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+              highlightAiDraft(meta.el, meta.label);
+              generatedCount++;
+            } else {
+              stillManual.push(meta.label);
+            }
+          } else if (meta.kind === 'radio_group') {
+            const ansLow = ans.toLowerCase();
+            let idx = meta.opts.findIndex((o) => o.toLowerCase() === ansLow);
+            if (idx < 0) idx = meta.opts.findIndex((o) => o.toLowerCase().includes(ansLow) || ansLow.includes(o.toLowerCase()));
+            if (idx >= 0) {
+              const target = meta.radios[idx];
+              (target.closest('label') || target).click();
+              highlightAiDraft(target, meta.label);
+              generatedCount++;
+            } else {
+              stillManual.push(meta.label);
+            }
+          } else if (meta.kind === 'button_radio_group') {
+            const ansLow = ans.toLowerCase();
+            let idx = meta.opts.findIndex((o) => o.toLowerCase() === ansLow);
+            if (idx < 0) idx = meta.opts.findIndex((o) => o.toLowerCase().includes(ansLow) || ansLow.includes(o.toLowerCase()));
+            if (idx >= 0) {
+              meta.buttons[idx].click();
+              highlightAiDraft(meta.buttons[idx], meta.label);
+              generatedCount++;
+            } else {
+              stillManual.push(meta.label);
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Also handle any remaining unanswered custom comboboxes (React-Select, Ant Design, UKG, SmartRecruiters)
+    const COMBO_SELECTOR = '.ant-select, input.select__input, .select__control input[role="combobox"], div[role="combobox"], button[role="combobox"], button[aria-haspopup="listbox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox';
+    const seenC = new Set();
+    const combos = querySelectorAllDeep(COMBO_SELECTOR, scopeRoot).filter((el) => (
+      isControlOrHostVisible(el) &&
+      !el.disabled &&
+      el.getAttribute('aria-disabled') !== 'true' &&
+      !(el.closest && el.closest('#jobpulse-native-hud')) &&
+      !isNonFormChromeControl(el) &&
+      !isSiteSearchBarInput(el)
+    ));
+    for (const el of combos.slice(0, 20)) {
+      const container = closestDeep(el, '.ant-select, .select__control, [data-testid="field"], .application-question, [class*="select-container"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox') || el;
+      if (seenC.has(container)) continue;
+      seenC.add(container);
+      const existingVal = getExistingComboboxValue(el, container);
+      if (existingVal && !isPlaceholderOnly(existingVal)) continue;
+      const label = extractLabel(el).replace(/\*/g, '').trim();
+      if (!label || label.length < 3 || isOptionalBlankNoiseLabel(label)) continue;
+
+      try {
+        const isAnt = isAntSelectControl(el) || container.classList?.contains('ant-select');
+        const antSelector = isAnt ? (container.querySelector('.ant-select-selector') || container) : null;
+        const toggleBtn = !isAnt ? container.querySelector('button[aria-label*="Toggle" i], button[aria-label*="flyout" i], button[aria-label*="Open" i]') : null;
+        const clickTrigger = antSelector || toggleBtn || el;
+        clickTrigger.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+        clickTrigger.click();
+        await sleep(300);
+        const optEls = querySelectorAllDeep('[role="option"], [role="listbox"] li, .ant-select-item-option, [class*="select__option"], spl-dropdown-item, ukg-option').filter(isVisible);
+        const optTexts = optEls.map((o) => cleanCandidateLabel(o.innerText || o.textContent || '')).filter(Boolean);
+        if (!optTexts.length) {
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+          continue;
+        }
+        const oneResp = await sendBg({
+          type: 'GENERATE_ANSWERS',
+          payload: {
+            job_id: job?.id || null,
+            url: window.location.href,
+            fields: [{ id: 'gcb', label, options: optTexts, field_type: 'combobox', required: true }],
+          },
+        });
+        const ans = (oneResp.ok ? oneResp.data?.answers?.[0]?.answer : '') || '';
+        const ansLow = ans.trim().toLowerCase();
+        const matchOpt = ansLow
+          ? (optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase() === ansLow)
+            || optEls.find((o) => {
+              const t = cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase();
+              return t && (t.includes(ansLow) || ansLow.includes(t));
+            }))
+          : null;
+        if (matchOpt) {
+          matchOpt.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+          matchOpt.click();
+          highlightAiDraft(el, label);
+          generatedCount++;
+          await sleep(200);
+        } else {
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+          stillManual.push(label);
+        }
+      } catch (_) {}
+    }
+
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+
+    return { generatedCount, stillManual };
+  }
+
   function renderHud(ctxData, fillResult) {
     const existing = document.getElementById('jobpulse-native-hud');
     if (existing) existing.remove();
@@ -1648,6 +1912,33 @@
       }
     );
     actions.appendChild(refillBtn);
+
+    if (!fillResult.isLandingPage && (manualCount > 0 || (fillResult.totalControls || 0) > 0)) {
+      const genLabel = manualCount > 0 ? `✨ Generate Answers (${manualCount})` : '✨ Generate Answers';
+      const genBtn = mkBtn(
+        genLabel,
+        'background:linear-gradient(135deg,#7c3aed,#6366f1);color:#fff;border:1px solid #a78bfa;border-radius:7px;padding:6px 11px;font-size:11.5px;font-weight:700;',
+        async () => {
+          genBtn.disabled = true;
+          genBtn.textContent = '✨ Generating...';
+          try {
+            const genRes = await runGenerateUnanswered(ctxData);
+            if (genRes.generatedCount > 0) {
+              status.textContent = `✨ Generated ${genRes.generatedCount} draft answer(s) (purple outline) · Review & Submit`;
+              genBtn.textContent = `✨ Generated ${genRes.generatedCount}!`;
+            } else {
+              status.textContent = 'No unanswered screening fields left to generate.';
+              genBtn.textContent = '✓ All Answered';
+            }
+          } catch (_) {
+            genBtn.textContent = genLabel;
+          } finally {
+            genBtn.disabled = false;
+          }
+        }
+      );
+      actions.appendChild(genBtn);
+    }
 
     if (job?.cover_letter_text) {
       const clBtn = mkBtn(
