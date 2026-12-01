@@ -412,6 +412,46 @@ def answer_single_question(
         and any(re.search(r"\bno\b", o.lower()) for o in options)
     )
 
+    # 0.0 Restrictive Covenants: Non-Compete / Non-Disclosure (NDA) / Non-Solicit / Confidentiality Agreements
+    # Evaluated FIRST (before Consent / Work Auth / Country / Current Employer / Essential Functions) so long
+    # legal phrasing mentioning "current employer", "United States", "perform the duties of this position",
+    # or "acknowledge/agree" can NEVER hijack an NDA / non-compete question into answering "Yes"!
+    is_restrictive_covenant_q = (
+        any(k in q for k in (
+            "non-compete", "noncompete", "non-competition", "noncompetition",
+            "non-disclosure", "nondisclosure", "non-solicit", "nonsolicit",
+            "non-solicitation", "nonsolicitation", "restrictive covenant",
+            "restrictive agreement", "post-employment restriction", "contractual restriction",
+            "confidentiality agreement", "confidentiality obligation", "trade secret agreement",
+            "agreement with a current or former employer", "agreement with any current or former employer",
+            "agreement that would restrict", "agreement that would prevent", "agreement that would limit",
+            "agreement that restricts", "agreement that prevents",
+            "obligation to a current or former employer", "obligations to a current or former employer",
+        ))
+        or bool(re.search(r"\bndas?\b", q))
+    )
+    if is_restrictive_covenant_q:
+        # Distinguish "willing to sign an NDA upon hire / as a condition of employment?" (Yes)
+        # from "are you currently bound by / have you entered into an NDA / non-compete?" (No).
+        is_willing_to_sign_future = any(k in q for k in (
+            "willing to sign", "agree to sign", "willing to enter into", "will you sign",
+            "as a condition of employment", "upon hire", "if hired", "if offered employment",
+        )) and not any(k in q for k in (
+            "currently bound", "have you entered", "have you signed", "are you subject",
+            "are you bound", "are you party", "are you currently under", "under an nda",
+            "under a non", "current or former employer", "previous employer", "prior employer",
+        ))
+        if is_willing_to_sign_future:
+            opt = _match_option(options, ["yes", "i agree", "willing", "accept"])
+            return {"question": q_raw, "answer": opt or "Yes", "category": "compliance", "confidence": "high"}
+        opt = _match_option(options, ["no", "never", "none", "n/a", "neither", "not bound", "no, i am not"])
+        return {
+            "question": q_raw,
+            "answer": opt or "No",
+            "category": "compliance",
+            "confidence": "high",
+        }
+
     # 0. Consent / SMS / Email Communication Opt-In / Privacy Policy / Certification
     # Evaluated BEFORE contact/email/OPT rules so "receive email updates" or "opt out" never triggers email/visa rules!
     if any(k in q for k in (

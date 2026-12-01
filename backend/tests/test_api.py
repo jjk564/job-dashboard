@@ -562,6 +562,7 @@ async def test_smartrecruiters_redirect_url_matching_and_shadow_dom_extension(mo
             page.evaluate("""() => {
                 window.chrome = {
                     runtime: {
+                        id: 'test-ext',
                         lastError: null,
                         sendMessage: (msg, cb) => { window.__pySendMsg(msg).then(cb); },
                         onMessage: { addListener: () => {} },
@@ -711,6 +712,7 @@ async def test_smartrecruiters_redirect_url_matching_and_shadow_dom_extension(mo
             page.evaluate("""() => {
                 window.chrome = {
                     runtime: {
+                        id: 'test-ext',
                         lastError: null,
                         sendMessage: (msg, cb) => { window.__pySendMsg(msg).then(cb); },
                         onMessage: { addListener: () => {} },
@@ -870,7 +872,7 @@ async def test_ukg_ultipro_profile_fields_and_no_combobox_overlay_flicker():
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(1600)
@@ -1006,7 +1008,7 @@ async def test_ziprecruiter_sponsorship_explanatory_text_and_react_controlled_in
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(1600)
@@ -1124,7 +1126,7 @@ async def test_ziprecruiter_sponsorship_explanatory_text_and_react_controlled_in
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(3200)
@@ -1190,7 +1192,7 @@ async def test_ziprecruiter_sponsorship_explanatory_text_and_react_controlled_in
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(1200)
@@ -1371,7 +1373,7 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(2400)
@@ -1433,7 +1435,7 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
 
             page.expose_function("__pySendMsg", handle_msg)
             page.evaluate("""() => {
-                window.chrome = { runtime: { lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
+                window.chrome = { runtime: { id: 'test-ext', lastError: null, sendMessage: (m, cb) => window.__pySendMsg(m).then(cb), onMessage: { addListener: () => {} } } };
             }""")
             page.add_script_tag(content=content_js)
             page.wait_for_timeout(1800)
@@ -1465,6 +1467,25 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             "If you do not already live in the Central MO general area, are you willing to relocate?",
             job, p_yes, ["Python"], options=["Yes", "No", "I already live in the area"], field_type="combobox",
         )["answer"] == "Yes"
+
+        # 5. Verify NDA / Non-Compete / Non-Solicit / Confidentiality agreement questions ALWAYS answer "No"
+        #    even when long legal wording mentions "current employer", "United States", "agree", or "perform the duties"!
+        nda_prompts = [
+            "Have you entered into a non-disclosure, non-solicit, or non-compete agreement or understanding of any kind with a current or former employer that would restrict your ability to perform the duties of this position?",
+            "Are you currently bound by an NDA, non-compete, or confidentiality agreement with a current or former employer?",
+            "Are you subject to any NDA or restrictive covenant in the United States?",
+            "Do you have a non-disclosure agreement (NDA) or post-employment restriction?",
+        ]
+        for prompt in nda_prompts:
+            res = answer_single_question(prompt, job, p_no, ["Python"], options=["Yes", "No"], field_type="select")
+            assert res["answer"] == "No", f"Expected No for NDA prompt '{prompt}', got {res}"
+
+        # Future condition-of-employment NDA signing willingness still answers "Yes"
+        future_nda = answer_single_question(
+            "Are you willing to sign a confidentiality agreement / NDA as a condition of employment?",
+            job, p_no, ["Python"], options=["Yes", "No"], field_type="select",
+        )
+        assert future_nda["answer"] == "Yes"
 
 
 

@@ -1794,7 +1794,7 @@
     syncPerHrefState();
     if (isPageBusyWithOverlay()) return false;
     if (autoStepFillsForHref >= 3) return false;
-    if (Date.now() - lastAutoFillCompletedAt < 4000) return false;
+    if (Date.now() - lastAutoFillCompletedAt < 1000) return false;
     const scope = getActiveFormScope();
     const isGenuinelyNew = (el) => {
       if (el.__jpSeen) return false;
