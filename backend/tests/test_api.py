@@ -1597,6 +1597,20 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             field_type="combobox",
         )["answer"] == "University of Massachusetts - Lowell"
 
+        # 9. Verify CFS / PCRecruiter labels ("Can CFS reach out via SMS...", "Your Current City*", "Your Current State*")
+        assert answer_single_question(
+            "Can CFS reach out via SMS regarding your application?*",
+            job, profile, ["Python"], field_type="text",
+        )["answer"] == "Yes"
+        assert answer_single_question(
+            "Your Current City*",
+            job, profile, ["Python"], field_type="text",
+        )["answer"] == "Boston"
+        assert answer_single_question(
+            "Your Current State*",
+            job, profile, ["Python"], field_type="text",
+        )["answer"] == "Massachusetts"
+
 
 
 

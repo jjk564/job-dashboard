@@ -457,10 +457,11 @@ def answer_single_question(
     # 0. Consent / SMS / Email Communication Opt-In / Privacy Policy / Certification
     # Evaluated BEFORE contact/email/OPT rules so "receive email updates" or "opt out" never triggers email/visa rules!
     if any(k in q for k in (
-        "text message", "text messages", "sms opt", "sms updates", "receive text message",
+        "text message", "text messages", "sms opt", "sms updates", "via sms", "by sms",
+        "sms regarding", "sms message", "sms messages", "text or sms", "receive text message",
         "receive text", "text messaging", "email updates", "receive emails", "contact you via email",
         "contact you by email", "job alerts", "future opportunities", "talent network",
-    )):
+    )) or (re.search(r"\bsms\b", q) and any(k in q for k in ("reach out", "contact", "opt", "consent", "updates", "application"))):
         opt = _match_option(options, ["yes - i consent to receiving text messages", "yes - i consent", "i consent", "yes", "true", "agree", "accept"])
         return {
             "question": q_raw,
@@ -814,9 +815,13 @@ def answer_single_question(
         q in (
             "state", "state/province", "state / province", "state/province/region",
             "state / province / region", "province", "state of residence", "us state",
-            "state or province", "home state", "current state", "region/state",
+            "state or province", "home state", "current state", "your state", "your current state",
+            "your home state", "region/state",
         )
-        or re.search(r"\b(?:which|what)\s+(?:u\.?s\.?\s+)?state\b|\bstate\s*/\s*province\b|\bstate\s+of\s+residence\b|\bstate\s+or\s+province\b", q)
+        or re.search(
+            r"^(?:your\s+)?(?:current\s+|home\s+|mailing\s+|residential\s+)?state(?:\s*/\s*province(?:\s*/\s*region)?)?$|\b(?:which|what|your)\s+(?:current\s+|u\.?s\.?\s+)?state\b|\bstate\s*/\s*province\b|\bstate\s+of\s+residence\b|\bstate\s+or\s+province\b",
+            q,
+        )
     ):
         opt = _match_option(options, [state_full, state_abbr, "massachusetts", "ma"])
         return {
@@ -827,7 +832,17 @@ def answer_single_question(
         }
 
     # Separate City field
-    if q in ("city", "city/town", "city / town", "town", "town/city", "current city", "home city", "city of residence") or re.search(r"\b(?:which|what)\s+city\b", q):
+    if (
+        q in (
+            "city", "city/town", "city / town", "town", "town/city",
+            "current city", "home city", "your city", "your current city", "your home city",
+            "city of residence",
+        )
+        or re.search(
+            r"^(?:your\s+)?(?:current\s+|home\s+|mailing\s+|residential\s+)?city(?:\s*/\s*town)?$|\b(?:which|what|your)\s+(?:current\s+)?city\b",
+            q,
+        )
+    ):
         opt = _match_option(options, [city_only, clean_location, "boston"])
         return {
             "question": q_raw,
