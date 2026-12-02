@@ -1252,7 +1252,7 @@
     const seenContainers = new Set();
     let comboControls = [];
 
-    for (let comboPass = 0; comboPass < 2; comboPass++) {
+    for (let comboPass = 0; comboPass < 3; comboPass++) {
       const currentCombos = querySelectorAllDeep(COMBO_SELECTOR, scopeRoot).filter((el) => (
         isControlOrHostVisible(el) &&
         !el.disabled &&
@@ -1266,7 +1266,7 @@
       if (comboPass === 0) totalControls += currentCombos.length;
 
       const pendingCombos = [];
-      for (const el of currentCombos.slice(0, 45)) {
+      for (const el of currentCombos.slice(0, 80)) {
         if (el.__jpComboTried) continue;
         const container = closestDeep(el, '.ant-select, .select__control, [data-testid="field"], .application-question, [class*="select-container"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, ukg-combobox') || el;
         if (seenContainers.has(container)) continue;
@@ -1428,6 +1428,12 @@
             filledCount++;
             filledThisPass++;
             await sleep(220);
+            // Close multi-select menus (e.g. Greenhouse Nationality `question_...[]`) cleanly so they never bleed into the next combobox!
+            if (isRS) {
+              el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+              try { el.blur(); } catch (_) {}
+              await sleep(80);
+            }
           } else {
             (antInput || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
             clickTrigger.blur?.();

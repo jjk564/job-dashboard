@@ -711,7 +711,11 @@ def answer_single_question(
             "confidence": "high",
         }
 
-    if any(k in q for k in ("sponsorship", "visa", "h-1b", "h1b", "cpt", "immigration")) or (re.search(r"\bopt\b", q) and not re.search(r"\bopt[- ](out|in)\b", q)):
+    if (
+        any(k in q for k in ("sponsorship", "h-1b", "h1b", "cpt", "immigration"))
+        or ("visa" in q and not any(t in q for t in ("travel", "company events", "meet in person", "vaccinations")))
+        or (re.search(r"\bopt\b", q) and not re.search(r"\bopt[- ](out|in)\b", q))
+    ):
         desired = "Yes" if needs_sponsorship else "No"
         opt = _match_option(options, [desired, "no", "do not require", "not require"] if not needs_sponsorship else ["yes", "require"])
         return {
@@ -832,8 +836,36 @@ def answer_single_question(
             "confidence": "high",
         }
 
+    # Nationality / Citizenship (e.g. Canonical "Please indicate your nationality:*", "Country of citizenship")
+    if any(k in q for k in ("nationality", "citizenship", "country of citizenship", "citizen of")):
+        # Check if options look like demonyms ("American", "British", "Canadian") vs country names ("United States")
+        opts_low = [o.lower().strip() for o in (options or []) if o]
+        has_demonym = any(o in ("american", "british", "canadian", "indian", "german", "french") for o in opts_low)
+        real_pats = (
+            ["american", "united states", "united states of america", "u.s. citizen", "us citizen", "usa", "u.s.", "us"]
+            if has_demonym or "nationality" in q
+            else ["united states of america", "united states", "u.s. citizen", "us citizen", "american", "usa", "u.s.", "us"]
+        )
+        opt = _match_option(options, real_pats) or _match_option(options, ["prefer not to say", "decline to self-identify", "decline"])
+        is_yn_cit = is_yes_no_options or any(k in q for k in ("are you a u.s. citizen", "are you a us citizen", "are you a citizen of the united states"))
+        return {
+            "question": q_raw,
+            "answer": opt or ("Yes" if is_yn_cit else ("American" if "nationality" in q else "United States")),
+            "category": "location",
+            "confidence": "high",
+        }
+
     if any(k in q for k in ("country", "united states", "reside in the us", "based in the us", "located in the us")):
-        opt = _match_option(options, ["united states of america", "united states", "usa", "u.s.", "us", "yes"])
+        country_pats = []
+        if state_full:
+            country_pats.extend([
+                f"united states of america - {state_full.lower()}",
+                f"united states - {state_full.lower()}",
+                f"usa - {state_full.lower()}",
+                f"us - {state_full.lower()}",
+            ])
+        country_pats.extend(["united states of america", "united states", "usa", "u.s.", "us", "yes"])
+        opt = _match_option(options, country_pats)
         is_yn_q = any(k in q for k in ("reside in", "based in", "located in", "are you in", "do you live in"))
         return {
             "question": q_raw,
@@ -1115,8 +1147,16 @@ def answer_single_question(
         }
 
     # 12. EEO / Voluntary Self-Identification (Gender, Race, Ethnicity, Veteran, Disability)
+    # CRITICAL: Always match real candidate values BEFORE checking "Prefer not to say" / "Decline" fallbacks,
+    # so exact-match Pass 1 on "Prefer not to say" NEVER overrides a real option like "White / European"!
+    _EEO_DECLINE_FALLBACKS = [
+        "decline to self-identify", "decline to state", "i do not wish to answer",
+        "i don't wish to answer", "prefer not to say", "prefer not to answer",
+        "choose not to disclose", "decline",
+    ]
+
     if (re.search(r"\b(?:gender|sex)\b", q)) and "sexual orientation" not in q:
-        opt = _match_option(options, ["male", "man", "cisgender male", "he/him", "he/him/his", "decline to self-identify", "prefer not to say"])
+        opt = _match_option(options, ["male", "man", "cisgender male", "he/him", "he/him/his"]) or _match_option(options, _EEO_DECLINE_FALLBACKS)
         return {
             "question": q_raw,
             "answer": opt or "Male",
@@ -1129,11 +1169,10 @@ def answer_single_question(
         opt = _match_option(
             options,
             [
-                "white (not hispanic or latino)", "white", "caucasian",
-                "decline to self-identify", "decline to state", "i do not wish to answer", "prefer not to say", "decline",
-                "choose not to disclose",
+                "white (not hispanic or latino)", "white / european", "white/european",
+                "white - european", "white (non-hispanic)", "white", "caucasian", "european",
             ],
-        )
+        ) or _match_option(options, _EEO_DECLINE_FALLBACKS)
         return {
             "question": q_raw,
             "answer": opt or "White (Not Hispanic or Latino)",
@@ -1145,11 +1184,8 @@ def answer_single_question(
     if any(k in q for k in ("hispanic", "latino", "latinx")):
         opt = _match_option(
             options,
-            [
-                "no", "not hispanic", "not hispanic or latino", "no, i am not", "no, not hispanic",
-                "decline to self-identify", "decline to state", "i do not wish to answer", "prefer not to say",
-            ],
-        )
+            ["no", "not hispanic", "not hispanic or latino", "no, i am not", "no, not hispanic"],
+        ) or _match_option(options, _EEO_DECLINE_FALLBACKS)
         return {
             "question": q_raw,
             "answer": opt or "No",
@@ -1164,9 +1200,8 @@ def answer_single_question(
             [
                 "i am not a protected veteran", "no, i am not a protected veteran", "not a protected veteran",
                 "not a veteran", "i am not a veteran", "no",
-                "decline to self-identify", "i do not wish to answer", "prefer not to say",
             ],
-        )
+        ) or _match_option(options, _EEO_DECLINE_FALLBACKS)
         return {
             "question": q_raw,
             "answer": opt or "I am not a protected veteran",
@@ -1182,9 +1217,8 @@ def answer_single_question(
                 "no, i do not have a disability", "no, i don't have a disability",
                 "no, i do not have a disability and have not had one in the past",
                 "i do not have a disability", "no disability", "no",
-                "i do not wish to answer", "i don't wish to answer", "decline to self-identify", "prefer not to say",
             ],
-        )
+        ) or _match_option(options, _EEO_DECLINE_FALLBACKS)
         return {
             "question": q_raw,
             "answer": opt or "No, I do not have a disability",

@@ -1557,6 +1557,34 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         assert all(len(a) > 200 for a in s_answers)
         assert all(".." not in a for a in s_answers)
 
+        # 8. Verify Canonical-style duplicate EEO + Nationality + Country-State dropdowns:
+        #    - "Please indicate your race or ethnicity:*" with ["White / European", "Prefer not to say"] MUST pick "White / European" (NOT "Prefer not to say"!)
+        #    - "Please indicate your nationality:*" with ["Afghan", "American", "Prefer not to say"] MUST pick "American"
+        #    - "In which country do you currently work?*" MUST pick "United States of America - Massachusetts" (NOT Alabama!)
+        assert answer_single_question(
+            "Please indicate your race or ethnicity:*",
+            job, p_no, ["Python"],
+            options=["Black / African", "East Asian", "White / European", "Prefer not to say"],
+            field_type="combobox",
+        )["answer"] == "White / European"
+        assert answer_single_question(
+            "Please indicate your nationality:*",
+            job, p_no, ["Python"],
+            options=["Afghan", "Albanian", "American", "British", "Prefer not to say"],
+            field_type="combobox",
+        )["answer"] == "American"
+        assert answer_single_question(
+            "In which country do you currently work?*",
+            job, profile, ["Python"],
+            options=[
+                "United Kingdom",
+                "United States of America - Alabama",
+                "United States of America - California",
+                "United States of America - Massachusetts",
+            ],
+            field_type="combobox",
+        )["answer"] == "United States of America - Massachusetts"
+
 
 
 
