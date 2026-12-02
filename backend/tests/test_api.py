@@ -1584,6 +1584,18 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             ],
             field_type="combobox",
         )["answer"] == "United States of America - Massachusetts"
+        assert answer_single_question(
+            "School",
+            job, profile, ["Python"],
+            options=[
+                "University of Massachusetts - Amherst",
+                "University of Massachusetts - Boston",
+                "University of Massachusetts - Dartmouth",
+                "University of Massachusetts - Lowell",
+                "Other",
+            ],
+            field_type="combobox",
+        )["answer"] == "University of Massachusetts - Lowell"
 
 
 

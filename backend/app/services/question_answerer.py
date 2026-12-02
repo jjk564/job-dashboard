@@ -995,7 +995,20 @@ def answer_single_question(
     if q in ("school", "university", "college", "school name", "university name", "institution") or (
         any(k in q for k in ("school", "university", "institution")) and not is_yes_no_options and "do you have" not in q
     ):
-        opt = _match_option(options, ["university of massachusetts lowell", "umass lowell", "university of massachusetts", "other"])
+        opt = _match_option(
+            options,
+            [
+                "university of massachusetts - lowell",
+                "university of massachusetts lowell",
+                "university of massachusetts, lowell",
+                "university of massachusetts (lowell)",
+                "umass lowell",
+                "umass - lowell",
+                "massachusetts - lowell",
+                "massachusetts lowell",
+                "lowell",
+            ],
+        ) or _match_option(options, ["university of massachusetts", "other"])
         return {
             "question": q_raw,
             "answer": opt or "University of Massachusetts Lowell",

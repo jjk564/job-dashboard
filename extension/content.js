@@ -1391,12 +1391,41 @@
             menuEl = document.querySelector('.select__menu') || querySelectorAllDeep('[role="listbox"]').find((m) => isVisible(m) && !m.classList?.contains('iti__country-list'));
           }
 
-          const optEls = isAnt && menuEl
-            ? Array.from(menuEl.querySelectorAll('.ant-select-item-option')).filter(isVisible)
-            : (menuEl
-              ? querySelectorAllDeep('.select__option, [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', menuEl).filter((o) => isVisible(o) && !o.classList?.contains('iti__country'))
-              : querySelectorAllDeep('.select__option, [role="option"], spl-dropdown-item, ukg-list-item').filter((o) => isVisible(o) && !o.classList?.contains('iti__country')));
-          const optTexts = optEls.map((o) => cleanCandidateLabel(o.innerText || o.textContent || '')).filter(Boolean);
+          const normOpt = (s) => cleanCandidateLabel(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          const findMatchingOpt = (list, targetAns) => {
+            const rawLow = (targetAns || '').trim().toLowerCase();
+            const normTarget = normOpt(targetAns);
+            if (!rawLow) return null;
+            return (
+              list.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase() === rawLow) ||
+              list.find((o) => normOpt(o.innerText || o.textContent || '') === normTarget) ||
+              list.find((o) => {
+                const t = normOpt(o.innerText || o.textContent || '');
+                return t && (t.includes(normTarget) || normTarget.includes(t));
+              }) ||
+              null
+            );
+          };
+
+          const readMenuOptions = () => {
+            const curMenu = isAnt
+              ? (Array.from(document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')).filter(isVisible).slice(-1)[0] || menuEl)
+              : ((ctrlId && ((root.getElementById && root.getElementById(ctrlId)) || document.getElementById(ctrlId)))
+                || (isRS && (container.parentElement?.querySelector('.select__menu, [role="listbox"]') || document.querySelector('.select__menu')))
+                || menuEl);
+            if (isAnt && curMenu) {
+              return Array.from(curMenu.querySelectorAll('.ant-select-item-option')).filter(isVisible);
+            }
+            if (curMenu) {
+              return querySelectorAllDeep('.select__option, [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', curMenu)
+                .filter((o) => isVisible(o) && !o.classList?.contains('iti__country'));
+            }
+            return querySelectorAllDeep('.select__option, [role="option"], spl-dropdown-item, ukg-list-item')
+              .filter((o) => isVisible(o) && !o.classList?.contains('iti__country'));
+          };
+
+          let optEls = readMenuOptions();
+          let optTexts = optEls.map((o) => cleanCandidateLabel(o.innerText || o.textContent || '')).filter(Boolean);
 
           const oneResp = await sendBg({
             type: 'ANSWER_FIELDS',
@@ -1406,8 +1435,62 @@
               fields: [{ id: 'cb', label, options: optTexts.length ? optTexts : null, field_type: 'combobox', required: item.required }],
             },
           });
-          const ansItem = oneResp.ok ? oneResp.data?.answers?.[0] : null;
-          const ans = (ansItem?.answer || '').trim();
+          let ansItem = oneResp.ok ? oneResp.data?.answers?.[0] : null;
+          let ans = (ansItem?.answer || '').trim();
+          const preAns = (pre?.answer || '').trim();
+
+          // Detect paginated / async type-to-search comboboxes (e.g. Greenhouse School `#school--0`
+          // where initial menu only shows A..A schools or "Other" until you type into the search input!)
+          let matchOpt = ans && ansItem?.confidence !== 'manual_needed' ? findMatchingOpt(optEls, ans) : null;
+          const isFallbackOnlyMatch = Boolean(
+            preAns &&
+            ans &&
+            normOpt(ans) === 'other' &&
+            normOpt(preAns) !== 'other'
+          );
+          const searchInput = isAnt ? antInput : (isRS && el.tagName === 'INPUT' ? el : null);
+          if ((!matchOpt || isFallbackOnlyMatch) && searchInput && (preAns || ans)) {
+            const targetFull = preAns || ans;
+            const words = targetFull.split(/\s+/).filter(Boolean);
+            const queriesToTry = [targetFull];
+            if (words.length >= 3) {
+              queriesToTry.push(words.slice(0, 3).join(' '));
+              queriesToTry.push(words[words.length - 1]);
+            } else if (words.length === 2) {
+              queriesToTry.push(words[0]);
+            }
+            const triedQueries = new Set();
+            for (const qTerm of queriesToTry) {
+              const qClean = qTerm.trim();
+              if (!qClean || triedQueries.has(qClean.toLowerCase())) continue;
+              triedQueries.add(qClean.toLowerCase());
+              setNativeValue(searchInput, qClean, true);
+              await sleep(650);
+              optEls = readMenuOptions();
+              optTexts = optEls.map((o) => cleanCandidateLabel(o.innerText || o.textContent || '')).filter(Boolean);
+              if (!optTexts.length) continue;
+
+              // Re-query backend with the freshly filtered real options so exact campus/option wins!
+              const filteredResp = await sendBg({
+                type: 'ANSWER_FIELDS',
+                payload: {
+                  job_id: job?.id || null,
+                  url: window.location.href,
+                  fields: [{ id: 'cb', label, options: optTexts, field_type: 'combobox', required: item.required }],
+                },
+              });
+              const fItem = filteredResp.ok ? filteredResp.data?.answers?.[0] : null;
+              const fAns = (fItem?.answer || '').trim();
+              const candidateOpt = findMatchingOpt(optEls, fAns || targetFull) || findMatchingOpt(optEls, targetFull);
+              if (candidateOpt && !(normOpt(candidateOpt.innerText || candidateOpt.textContent) === 'other' && normOpt(targetFull) !== 'other')) {
+                ansItem = fItem || ansItem;
+                ans = fAns || targetFull;
+                matchOpt = candidateOpt;
+                break;
+              }
+            }
+          }
+
           if (!ans || ansItem?.confidence === 'manual_needed') {
             (antInput || el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
             clickTrigger.blur?.();
@@ -1416,12 +1499,6 @@
             highlightManual(el, label);
             continue;
           }
-          const ansLow = ans.toLowerCase();
-          const matchOpt = optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase() === ansLow)
-            || optEls.find((o) => {
-              const t = cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase();
-              return t && (t.includes(ansLow) || ansLow.includes(t));
-            });
           if (matchOpt) {
             matchOpt.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
             matchOpt.click();
