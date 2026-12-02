@@ -966,6 +966,9 @@
       else if (sig.includes('eeo[gender]') || sig.includes('gender')) label = 'Gender';
       else if (sig.includes('eeo[veteran]') || sig.includes('veteran')) label = 'Veteran status';
       else if (sig.includes('eeo[disability]') || sig.includes('disability')) label = 'Disability status';
+      else if (/(?:--1|\[1\]|_1\b)/.test(sig) && /(?:school|degree|discipline|start|end|grad|education)/i.test(`${sig} ${label}`)) {
+        label = `${label} (Education 2)`;
+      }
 
       if (!label || label.length < 2) continue;
       const fid = `f_${seq++}`;
@@ -1287,6 +1290,9 @@
         else if (sig === 'gender' || sig.includes('eeo[gender]')) label = 'Gender';
         else if (sig.includes('veteran')) label = 'Veteran status';
         else if (sig.includes('disability')) label = 'Disability status';
+        else if (/(?:--1|\[1\]|_1\b)/.test(sig) && /(?:school|degree|discipline|start|end|grad|education)/i.test(`${sig} ${label}`)) {
+          label = `${label} (Education 2)`;
+        }
         if (!label || label.length < 2 || isNonFormChromeControl(el, label)) continue;
 
         const antFormItem = closestDeep(el, '.ant-form-item');

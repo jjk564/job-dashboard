@@ -968,7 +968,18 @@ def answer_single_question(
         }
 
     # 7. Notice Period / Start Date / Availability
-    if any(k in q for k in ("notice period", "when can you start", "start date", "earliest start", "availability", "available to start", "available for", "date available")):
+    # Exclude education/history date components ("Start date year", "Start date month", "Start date day",
+    # "School start date", "Education start date") so they fall through cleanly to Rule 9 Education Dates!
+    is_edu_or_part_date = any(
+        k in q for k in (
+            "start date year", "start date month", "start date day",
+            "start year", "start month", "start day",
+            "end date year", "end date month", "end date day",
+            "education start", "school start", "college start", "university start",
+            "degree start", "middlesex", "lowell",
+        )
+    )
+    if not is_edu_or_part_date and any(k in q for k in ("notice period", "when can you start", "start date", "earliest start", "availability", "available to start", "available for", "date available")):
         if ftype == "date":
             iso_date = (date.today() + timedelta(days=14)).isoformat()
             return {"question": q_raw, "answer": iso_date, "category": "availability", "confidence": "high"}
@@ -1002,14 +1013,34 @@ def answer_single_question(
             "confidence": "high",
         }
 
-    # 9. Education / Degree / University / School / Discipline / Graduation Date
+    # 9. Education / Degree / University / School / Discipline / Start & End Dates
+    # Primary school: University of Massachusetts Lowell (2016 - 2018, default Jan 1)
+    # Secondary school: Middlesex Community College (2015 - 2026, default Jan 1)
+    is_secondary_school = any(k in q for k in ("middlesex", "school 2", "education 2", "college 2", "secondary school"))
+    edu_start_year = "2015" if is_secondary_school else "2016"
+    edu_end_year = "2026" if is_secondary_school else "2018"
+
     if any(k in q for k in ("high school", "ged", "high-school")):
         opt = _match_option(options, ["yes", "completed", "graduated"])
         return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
 
     if q in ("school", "university", "college", "school name", "university name", "institution") or (
-        any(k in q for k in ("school", "university", "institution")) and not is_yes_no_options and "do you have" not in q
+        any(k in q for k in ("school", "university", "institution"))
+        and not is_yes_no_options
+        and "do you have" not in q
+        and not any(d in q for d in ("start date", "end date", "start year", "end year", "start month", "end month", "graduation", "grad date"))
     ):
+        if is_secondary_school:
+            opt = _match_option(
+                options,
+                ["middlesex community college", "middlesex community", "middlesex"],
+            ) or _match_option(options, ["other"])
+            return {
+                "question": q_raw,
+                "answer": opt or "Middlesex Community College",
+                "category": "education",
+                "confidence": "high",
+            }
         opt = _match_option(
             options,
             [
@@ -1031,6 +1062,14 @@ def answer_single_question(
             "confidence": "high",
         }
     if q in ("discipline", "major", "field of study", "area of study") or any(k in q for k in ("discipline", "field of study", "area of study", "major")):
+        if is_secondary_school:
+            opt = _match_option(options, ["liberal studies", "liberal arts", "general studies", "other"])
+            return {
+                "question": q_raw,
+                "answer": opt or "Liberal Studies",
+                "category": "education",
+                "confidence": "high",
+            }
         opt = _match_option(options, ["computer science", "mathematics", "math", "information technology", "software engineering", "engineering", "other"])
         return {
             "question": q_raw,
@@ -1038,13 +1077,55 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("graduation date", "grad date", "when did you graduate", "expected graduation", "date of graduation")):
-        if ftype == "date":
-            return {"question": q_raw, "answer": "2024-05-15", "category": "education", "confidence": "high"}
-        opt = _match_option(options, ["may 2024", "2024", "may 2025", "2025", "graduated", "already graduated"])
+    if any(k in q for k in ("start date year", "start year", "from year", "attended from year", "year started")):
+        opt = _match_option(options, [edu_start_year])
         return {
             "question": q_raw,
-            "answer": opt or "May 2024",
+            "answer": opt or edu_start_year,
+            "category": "education",
+            "confidence": "high",
+        }
+    if any(k in q for k in ("end date year", "end year", "graduation year", "year of graduation", "to year", "attended to year", "year ended", "year graduated")):
+        opt = _match_option(options, [edu_end_year])
+        return {
+            "question": q_raw,
+            "answer": opt or edu_end_year,
+            "category": "education",
+            "confidence": "high",
+        }
+    if any(k in q for k in ("start date month", "start month", "end date month", "end month", "graduation month", "from month", "to month")):
+        opt = _match_option(options, ["january", "jan", "01", "1"])
+        return {
+            "question": q_raw,
+            "answer": opt or "January",
+            "category": "education",
+            "confidence": "high",
+        }
+    if any(k in q for k in ("start date day", "start day", "end date day", "end day", "graduation day")):
+        opt = _match_option(options, ["1", "01"])
+        return {
+            "question": q_raw,
+            "answer": opt or "1",
+            "category": "education",
+            "confidence": "high",
+        }
+    if any(k in q for k in ("education start date", "school start date", "college start date", "university start date", "degree start date", "attended from")):
+        if ftype == "date":
+            return {"question": q_raw, "answer": f"{edu_start_year}-01-01", "category": "education", "confidence": "high"}
+        opt = _match_option(options, [f"january 1, {edu_start_year}", f"january {edu_start_year}", f"01/01/{edu_start_year}", f"{edu_start_year}-01-01", edu_start_year])
+        return {
+            "question": q_raw,
+            "answer": opt or f"01/01/{edu_start_year}",
+            "category": "education",
+            "confidence": "high",
+        }
+    if any(k in q for k in ("graduation date", "grad date", "when did you graduate", "expected graduation", "date of graduation", "education end date", "school end date", "college end date", "university end date", "attended to")):
+        if ftype == "date":
+            return {"question": q_raw, "answer": f"{edu_end_year}-01-01", "category": "education", "confidence": "high"}
+        opt = _match_option(options, [f"january 1, {edu_end_year}", f"january {edu_end_year}", f"01/01/{edu_end_year}", f"{edu_end_year}-01-01", edu_end_year, "graduated", "already graduated"])
+        return {
+            "question": q_raw,
+            "answer": opt or f"January 1, {edu_end_year}",
             "category": "education",
             "confidence": "high",
         }
@@ -1056,26 +1137,18 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("end date month", "graduation month", "start date month")):
-        opt = _match_option(options, ["may", "05", "june", "september"])
-        return {
-            "question": q_raw,
-            "answer": opt or "May",
-            "category": "education",
-            "confidence": "high",
-        }
-    if any(k in q for k in ("end date year", "graduation year", "year of graduation", "start date year")):
-        opt = _match_option(options, ["2024", "2025", "2026"])
-        return {
-            "question": q_raw,
-            "answer": opt or "2024",
-            "category": "education",
-            "confidence": "high",
-        }
     if any(k in q for k in ("highest level of education", "degree", "education level", "bachelor", "college")):
         if is_yes_no_options or q.startswith(("do you have", "have you completed", "have you earned", "have you obtained")):
             opt = _match_option(options, ["yes"])
             return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
+        if is_secondary_school:
+            opt = _match_option(options, ["associate's degree", "associate", "a.a.", "a.s.", "aa", "as", "2-year"])
+            return {
+                "question": q_raw,
+                "answer": opt or "Associate's Degree",
+                "category": "education",
+                "confidence": "high",
+            }
         opt = _match_option(options, ["bachelor's degree", "bachelor", "b.s.", "b.a.", "bs", "ba", "4-year", "college", "yes"])
         return {
             "question": q_raw,

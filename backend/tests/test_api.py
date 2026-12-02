@@ -1620,6 +1620,18 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             job, profile, ["Python"], field_type="text",
         )["answer"] == "Massachusetts"
 
+        # 10. Verify Education Start/End Dates (UMass Lowell 2016-2018, Middlesex 2015-2026, default Jan 1)
+        assert answer_single_question("Start date year*", job, profile, ["Python"], field_type="number")["answer"] == "2016"
+        assert answer_single_question("End date year*", job, profile, ["Python"], field_type="number")["answer"] == "2018"
+        assert answer_single_question("Start date month", job, profile, ["Python"], options=["January", "May", "September"], field_type="combobox")["answer"] == "January"
+        assert answer_single_question("End date month", job, profile, ["Python"], options=["January", "May", "September"], field_type="combobox")["answer"] == "January"
+        assert answer_single_question("Graduation date", job, profile, ["Python"], field_type="date")["answer"] == "2018-01-01"
+        assert answer_single_question("School (Education 2)", job, profile, ["Python"], field_type="combobox")["answer"] == "Middlesex Community College"
+        assert answer_single_question("Start date year (Education 2)", job, profile, ["Python"], field_type="number")["answer"] == "2015"
+        assert answer_single_question("End date year (Education 2)", job, profile, ["Python"], field_type="number")["answer"] == "2026"
+        assert answer_single_question("Education start date (Middlesex)", job, profile, ["Python"], field_type="date")["answer"] == "2015-01-01"
+        assert answer_single_question("Graduation date (Middlesex)", job, profile, ["Python"], field_type="date")["answer"] == "2026-01-01"
+
 
 
 
