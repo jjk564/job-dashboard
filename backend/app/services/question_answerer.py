@@ -1203,20 +1203,27 @@ def answer_single_question(
             opt = _match_option(options, ["yes"])
             return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
         if is_secondary_school:
-            opt = _match_option(options, ["associate of arts", "associate's degree", "associate", "a.a.", "a.s.", "aa", "as", "2-year"])
+            opt = _match_option(
+                options,
+                [
+                    "associates", "associate's", "associate's degree", "associates degree",
+                    "associate of arts", "associate of science", "associate",
+                    "a.a.", "a.s.", "aa", "as", "2-year",
+                ],
+            )
             return {
                 "question": q_raw,
-                "answer": opt or "Associate's Degree",
+                "answer": opt or "Associates",
                 "category": "education",
                 "confidence": "high",
             }
-        # Prefer Bachelor of Arts (actual BA in Mathematics degree) & generic Bachelor's Degree
+        # Prefer Bachelor of Arts (actual BA in Mathematics degree) & generic Bachelor's / Bachelors
         # BEFORE broad "bachelor" so Workday never picks "Bachelor of Commerce" or "Bachelor of Architecture"!
         opt = _match_option(
             options,
             [
                 "bachelor of arts", "bachelor of arts (b.a.)", "bachelor of arts (ba)",
-                "bachelor's degree", "bachelors degree", "bachelor's",
+                "bachelor's degree", "bachelors degree", "bachelor's", "bachelors",
                 "b.a.", "ba", "bachelor of science", "b.s.", "bs",
                 "4-year", "undergraduate",
             ],

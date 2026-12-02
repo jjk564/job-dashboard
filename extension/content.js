@@ -929,28 +929,45 @@
   }
 
   async function expandWorkdayExperienceSections(scopeRoot = document) {
-    // On Workday's "My Experience" step, Work Experience & Education start collapsed behind "Add" buttons
-    // with 0 mounted inputs until clicked. Expand each section ONCE if it currently has 0 entries!
+    // On Workday's "My Experience" step:
+    // - Work Experience starts collapsed behind an "Add" button -> expand 1 entry (Hyperice) if 0 exist.
+    // - Education starts collapsed behind "Add" -> expand 2 entries (UMass Lowell + Middlesex Community College)
+    //   using "Add" then "Add Another" (capped at 2 so we never keep adding!).
     let expandedAny = false;
     const sectionSpecs = [
       {
         kind: 'work',
+        targetCount: 1,
         sectionSel: '[data-automation-id="workExperienceSection"]',
         headingRe: /^work\s+experience$/i,
+        cardHeadingRe: /^work\s+experience\s+\d+$/i,
         entrySel: '[data-automation-id^="workExperience-"], input[data-automation-id*="jobTitle"], input[name*="jobTitle"]',
       },
       {
         kind: 'edu',
+        targetCount: 2,
         sectionSel: '[data-automation-id="educationSection"]',
         headingRe: /^education$/i,
+        cardHeadingRe: /^education\s+\d+$/i,
         entrySel: '[data-automation-id^="education-"], input[data-automation-id*="school"], [data-automation-id*="degree"]',
       },
     ];
 
+    const countMountedCards = (sec, spec) => {
+      const headingCards = querySelectorAllDeep('h3, h4, legend', sec).filter((h) => (
+        isVisible(h) && spec.cardHeadingRe.test((h.innerText || h.textContent || '').trim())
+      )).length;
+      if (headingCards > 0) return headingCards;
+      const byAttr = sec.querySelectorAll(
+        spec.kind === 'edu' ? '[data-automation-id^="education-"]' : '[data-automation-id^="workExperience-"]'
+      ).length;
+      if (byAttr > 0) return byAttr;
+      return sec.querySelector(spec.entrySel) ? 1 : 0;
+    };
+
     for (const spec of sectionSpecs) {
       let sec = scopeRoot.querySelector?.(spec.sectionSel) || null;
       if (!sec) {
-        // Fallback: find a heading ("Work Experience" / "Education") whose parent holds a visible "Add" button
         const headings = querySelectorAllDeep('h2, h3, h4, legend', scopeRoot).filter((h) => (
           isVisible(h) && spec.headingRe.test((h.innerText || h.textContent || '').trim())
         ));
@@ -958,7 +975,7 @@
           let cur = h.parentElement;
           for (let d = 0; d < 3 && cur; d++) {
             const addBtn = Array.from(cur.querySelectorAll('button')).find((b) => (
-              isVisible(b) && /^add$/i.test((b.innerText || b.textContent || '').trim())
+              isVisible(b) && /^add(?:\s+another)?$/i.test((b.innerText || b.textContent || '').trim())
             ));
             if (addBtn) { sec = cur; break; }
             cur = cur.parentElement;
@@ -966,20 +983,27 @@
           if (sec) break;
         }
       }
-      if (!sec || sec.__jpAutoExpanded) continue;
-      if (sec.querySelector(spec.entrySel)) {
-        sec.__jpAutoExpanded = true;
-        continue;
-      }
-      const addBtn = sec.querySelector('button[data-automation-id="add-button"], button[data-automation-id="Add"]')
-        || Array.from(sec.querySelectorAll('button')).find((b) => isVisible(b) && /^add$/i.test((b.innerText || b.textContent || '').trim()));
-      if (addBtn && isVisible(addBtn) && !addBtn.disabled) {
-        sec.__jpAutoExpanded = true;
+      if (!sec) continue;
+      let existing = countMountedCards(sec, spec);
+      let clicks = 0;
+      while (existing < spec.targetCount && clicks < spec.targetCount) {
+        const flagKey = `__jpAutoExpanded_${existing + 1}`;
+        if (sec[flagKey]) break;
+        const addBtn = sec.querySelector('button[data-automation-id="add-button"], button[data-automation-id="Add"]')
+          || Array.from(sec.querySelectorAll('button')).find((b) => isVisible(b) && /^add(?:\s+another)?$/i.test((b.innerText || b.textContent || '').trim()));
+        if (!addBtn || !isVisible(addBtn) || addBtn.disabled) break;
+        sec[flagKey] = true;
+        clicks++;
         try {
           addBtn.click();
           expandedAny = true;
-          await sleep(450);
-        } catch (_) {}
+          await sleep(520);
+        } catch (_) {
+          break;
+        }
+        const updatedCount = countMountedCards(sec, spec);
+        if (updatedCount <= existing) break;
+        existing = updatedCount;
       }
     }
     if (expandedAny) {
@@ -1065,51 +1089,69 @@
     const targetFull = (answerText || '').trim();
     if (!targetFull) return false;
     const norm = (s) => cleanCandidateLabel(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const normTarget = norm(targetFull);
     const pickerBox = closestDeep(el, '[data-automation-id*="multiSelect"], [data-automation-id^="formField-"]') || el.parentElement?.parentElement;
     if (pickerBox && pickerBox.querySelector('[data-automation-id="selectedItem"], [data-automation-id="pill"]')) {
       return true;
     }
 
+    // Build smart fallback query aliases (e.g. Workday Field of Study may list "Liberal Arts" instead of "Liberal Studies",
+    // or "Math" / "Computer Science" for "Mathematics")
+    const targetLow = targetFull.toLowerCase();
     const words = targetFull.split(/\s+/).filter(Boolean);
     const queries = [targetFull];
-    if (words.length >= 3) {
+    if (targetLow.includes('liberal studies')) {
+      queries.push('Liberal Arts', 'Liberal', 'General Studies');
+    } else if (targetLow === 'mathematics' || targetLow.includes('mathematics')) {
+      queries.push('Math', 'Applied Mathematics', 'Computer Science');
+    } else if (words.length >= 3) {
       queries.push(words.slice(0, 3).join(' '));
       queries.push(words[words.length - 1]);
     } else if (words.length === 2) {
       queries.push(words[0]);
     }
+
+    const OPT_SEL = '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [data-automation-id="menuItem"], [role="option"], [role="menuitem"]';
     const tried = new Set();
     for (const qTerm of queries) {
       const qClean = qTerm.trim();
       if (!qClean || tried.has(qClean.toLowerCase())) continue;
       tried.add(qClean.toLowerCase());
+      const normQ = norm(qClean);
+      const qWords = qClean.split(/\s+/).filter(Boolean);
       try {
         setNativeValue(el, qClean, true);
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
         el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
-        await sleep(650);
 
-        const optEls = querySelectorAllDeep('[data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]').filter(isVisible);
+        // Poll up to 1400ms for Workday's XHR prompt popup to render (Field of Study & School can take ~800-1100ms!)
+        let optEls = [];
+        for (let wait = 0; wait < 9; wait++) {
+          await sleep(160);
+          optEls = querySelectorAllDeep(OPT_SEL).filter((o) => isVisible(o) && cleanCandidateLabel(o.innerText || o.textContent || '').length > 0);
+          if (optEls.length > 0) break;
+        }
         if (!optEls.length) continue;
 
         const match =
-          optEls.find((o) => norm(o.innerText || o.textContent || '') === normTarget) ||
+          optEls.find((o) => norm(o.innerText || o.textContent || '') === normQ) ||
           optEls.find((o) => {
             const t = norm(o.innerText || o.textContent || '');
-            return t && (t.includes(normTarget) || normTarget.includes(t));
+            return t && (t.startsWith(normQ) || t.includes(normQ) || normQ.includes(t));
           }) ||
-          (words.length >= 2 ? optEls.find((o) => {
+          (qWords.length >= 2 ? optEls.find((o) => {
             const t = norm(o.innerText || o.textContent || '');
-            return words.every((w) => w.length < 3 || t.includes(w.toLowerCase()));
+            return qWords.every((w) => w.length < 3 || t.includes(w.toLowerCase()));
           }) : null);
 
         if (match) {
-          match.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
-          match.click();
-          await sleep(220);
+          const innerCb = match.querySelector?.('input[type="checkbox"], [data-automation-id="checkboxPanel"]');
+          const clickEl = innerCb || match;
+          clickEl.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+          clickEl.click();
+          await sleep(260);
           el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
           try { el.blur(); } catch (_) {}
+          await sleep(140);
           return true;
         }
       } catch (_) {}
@@ -1134,23 +1176,23 @@
       return { kind: 'edu', idx: m ? m[1] : '1', card: directEdu };
     }
 
-    // 2. Walk up ancestors looking for Workday heading/legend text ("Work Experience 1", "Education 1")
-    //    or section wrappers (workExperienceSection / educationSection)
+    // 2. Walk up ancestors looking for Workday card headings ("Work Experience 1", "Education 2") FIRST,
+    //    before falling back to outer section wrappers (workExperienceSection / educationSection)
     let cur = getParentDeep(el);
     for (let d = 0; d < 12 && cur && cur.tagName !== 'BODY'; d++) {
-      const aid = (cur.getAttribute?.('data-automation-id') || '').toLowerCase();
-      if (aid === 'workexperiencesection') return { kind: 'work', idx: '1', card: cur };
-      if (aid === 'educationsection') return { kind: 'edu', idx: '1', card: cur };
       try {
         const heads = cur.querySelectorAll(':scope > h2, :scope > h3, :scope > h4, :scope > div > h3, :scope > div > h4, :scope > legend');
         for (const h of heads) {
           const txt = (h.innerText || h.textContent || '').trim();
-          const wm = txt.match(/^Work\s+Experience(?:\s+(\d+))?$/i);
-          if (wm) return { kind: 'work', idx: wm[1] || '1', card: cur };
-          const em = txt.match(/^Education(?:\s+(\d+))?$/i);
-          if (em) return { kind: 'edu', idx: em[1] || '1', card: cur };
+          const wm = txt.match(/^Work\s+Experience\s+(\d+)$/i);
+          if (wm) return { kind: 'work', idx: wm[1], card: cur };
+          const em = txt.match(/^Education\s+(\d+)$/i);
+          if (em) return { kind: 'edu', idx: em[1], card: cur };
         }
       } catch (_) {}
+      const aid = (cur.getAttribute?.('data-automation-id') || '').toLowerCase();
+      if (aid === 'workexperiencesection') return { kind: 'work', idx: '1', card: cur };
+      if (aid === 'educationsection') return { kind: 'edu', idx: '1', card: cur };
       cur = getParentDeep(cur);
     }
     return null;
