@@ -1631,6 +1631,10 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         assert answer_single_question("End date year (Education 2)", job, profile, ["Python"], field_type="number")["answer"] == "2026"
         assert answer_single_question("Education start date (Middlesex)", job, profile, ["Python"], field_type="date")["answer"] == "2015-01-01"
         assert answer_single_question("Graduation date (Middlesex)", job, profile, ["Python"], field_type="date")["answer"] == "2026-01-01"
+        assert answer_single_question(
+            "Are you a US person as defined by Title 22 U.S. Code § 6010?*",
+            job, profile, ["Python"], options=["Yes", "No"], field_type="combobox",
+        )["answer"] == "Yes"
 
 
 

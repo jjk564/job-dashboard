@@ -647,8 +647,13 @@ def answer_single_question(
     # 4. Work Authorization & Visa Sponsorship (evaluated before country/location so 'authorized to work in the United States' matches work auth)
     needs_sponsorship = "require sponsorship" in work_auth.lower() and "without" not in work_auth.lower()
 
-    if any(k in q for k in ("export control", "export controls", "itar", "u.s. export", "us export", "u.s. person under", "us person under", "eligible under u.s. law to receive information")):
-        opt = _match_option(options, ["yes", "u.s. citizen", "us citizen", "u.s. person", "authorized", "permanent resident"])
+    if any(k in q for k in (
+        "export control", "export controls", "itar", "u.s. export", "us export",
+        "u.s. person", "us person", "united states person",
+        "title 22", "6010", "cfr 120", "120.15", "120.62", "15 cfr",
+        "eligible under u.s. law to receive information",
+    )):
+        opt = _match_option(options, ["yes", "u.s. citizen", "us citizen", "u.s. person", "us person", "authorized", "permanent resident"])
         return {
             "question": q_raw,
             "answer": opt or "Yes",
