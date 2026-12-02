@@ -160,6 +160,43 @@ async def check_all_jobs_status(db: AsyncSession = Depends(get_db)):
         "jobs": [j.to_dict() for j in all_jobs],
     }
 
+@router.post("/archive-expired")
+async def archive_expired_jobs(db: AsyncSession = Depends(get_db)):
+    """Moves all currently expired active pipeline jobs into Archive (REJECTED)."""
+    res = await db.execute(
+        select(Job).where(
+            Job.is_expired == True,  # noqa: E712
+            Job.status.notin_(["REJECTED", "ARCHIVED"]),
+        )
+    )
+    expired_jobs = res.scalars().all()
+    now = datetime.utcnow()
+    for job in expired_jobs:
+        old_status = job.status
+        job.status = "REJECTED"
+        job.updated_at = now
+        db.add(
+            ApplicationActivity(
+                job_id=job.id,
+                activity_type="status_change",
+                title="Archived expired posting",
+                details=f"Moved from {old_status} to Archive ({job.expired_reason or 'posting expired'})",
+            )
+        )
+    if expired_jobs:
+        await db.commit()
+
+    all_res = await db.execute(
+        select(Job)
+        .options(selectinload(Job.activities), selectinload(Job.tailored_documents))
+        .order_by(Job.updated_at.desc())
+    )
+    all_jobs = all_res.scalars().all()
+    return {
+        "archived": len(expired_jobs),
+        "jobs": [j.to_dict() for j in all_jobs],
+    }
+
 @router.post("/{job_id}/check-status", response_model=JobResponse)
 async def check_single_job_status(job_id: int, db: AsyncSession = Depends(get_db)):
     """Checks whether a specific job posting has expired or closed."""

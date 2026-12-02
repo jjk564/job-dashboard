@@ -78,6 +78,12 @@ export const api = {
     return res.json();
   },
 
+  async archiveExpiredJobs(): Promise<{ archived: number; jobs: Job[] }> {
+    const res = await fetch(`${API_BASE}/jobs/archive-expired`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to archive expired jobs');
+    return res.json();
+  },
+
   // Discovery & URL import
   async searchDiscoveredJobs(
     query?: string,

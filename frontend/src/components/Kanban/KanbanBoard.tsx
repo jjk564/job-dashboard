@@ -91,7 +91,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [workplaceFilter, setWorkplaceFilter] = useState<string>('all');
   const [trackFilter, setTrackFilter] = useState<'all' | 'ic' | 'manager'>('all');
   const [minFitScore, setMinFitScore] = useState<number>(0);
-  const [hideExpired, setHideExpired] = useState(false);
+  const [isArchivingExpired, setIsArchivingExpired] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRunningAutopilot, setIsRunningAutopilot] = useState(false);
   const [isSpeedRunning, setIsSpeedRunning] = useState(false);
@@ -247,6 +247,33 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     }
   };
 
+  const activeExpiredCount = useMemo(() => {
+    return jobs.filter((j) => j.is_expired && j.status !== 'REJECTED' && j.status !== 'ARCHIVED').length;
+  }, [jobs]);
+
+  const handleArchiveExpired = async () => {
+    setIsArchivingExpired(true);
+    setVerifyMessage(null);
+    try {
+      const res = await api.archiveExpiredJobs();
+      if (onJobsRefreshed && res.jobs) {
+        onJobsRefreshed(res.jobs);
+      }
+      setVerifyMessage(
+        res.archived > 0
+          ? `Archived ${res.archived} expired posting${res.archived === 1 ? '' : 's'}.`
+          : 'No active expired postings to archive.'
+      );
+      setTimeout(() => setVerifyMessage(null), 4500);
+    } catch (err) {
+      console.error('Failed to archive expired jobs:', err);
+      setVerifyMessage('Failed to archive expired postings.');
+      setTimeout(() => setVerifyMessage(null), 4000);
+    } finally {
+      setIsArchivingExpired(false);
+    }
+  };
+
   const handleQuickAutopilot = async () => {
     setIsRunningAutopilot(true);
     setVerifyMessage('Autopilot running: scraping, tailoring docs, answering Q&A, and applying...');
@@ -320,14 +347,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       const matchesScore =
         minFitScore === 0 || (job.fit_score && job.fit_score >= minFitScore);
 
-      const matchesExpired = !hideExpired || !job.is_expired;
-
-      return matchesSearch && matchesWorkplace && matchesTrack && matchesScore && matchesExpired;
+      return matchesSearch && matchesWorkplace && matchesTrack && matchesScore;
     });
-  }, [jobs, searchTerm, workplaceFilter, trackFilter, minFitScore, hideExpired]);
+  }, [jobs, searchTerm, workplaceFilter, trackFilter, minFitScore]);
 
   const archiveJobsCount = useMemo(() => {
-    return filteredJobs.filter((j) => j.status === 'REJECTED').length;
+    return filteredJobs.filter((j) => j.status === 'REJECTED' || j.status === 'ARCHIVED').length;
   }, [filteredJobs]);
 
   const hasActiveFilters = Boolean(
@@ -335,7 +360,6 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     workplaceFilter !== 'all' ||
     trackFilter !== 'all' ||
     minFitScore > 0 ||
-    hideExpired ||
     activeProfileId !== 'all'
   );
 
@@ -419,16 +443,30 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <span>{isVerifying ? 'Verifying...' : 'Verify Postings'}</span>
           </button>
 
-          {/* Hide Expired Toggle */}
-          <label className="flex items-center space-x-1.5 text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none bg-slate-800/80 px-2.5 py-1.5 rounded-lg border border-slate-700">
-            <input
-              type="checkbox"
-              checked={hideExpired}
-              onChange={(e) => setHideExpired(e.target.checked)}
-              className="rounded bg-slate-900 border-slate-700 text-emerald-600 focus:ring-0 focus:ring-offset-0 w-3.5 h-3.5 cursor-pointer"
-            />
-            <span>Hide Expired</span>
-          </label>
+          {/* Archive Expired Button */}
+          <button
+            onClick={handleArchiveExpired}
+            disabled={isArchivingExpired || activeExpiredCount === 0}
+            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border font-medium transition text-xs shadow-xs disabled:opacity-50 ${
+              activeExpiredCount > 0
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200 hover:text-white cursor-pointer'
+                : 'bg-slate-800/80 border-slate-700 text-slate-400 cursor-not-allowed'
+            }`}
+            title={
+              activeExpiredCount > 0
+                ? `Move ${activeExpiredCount} expired job${activeExpiredCount === 1 ? '' : 's'} into Archive`
+                : 'No active expired postings to archive'
+            }
+          >
+            <Archive className={`w-3.5 h-3.5 ${activeExpiredCount > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
+            <span>
+              {isArchivingExpired
+                ? 'Archiving...'
+                : activeExpiredCount > 0
+                  ? `Archive Expired (${activeExpiredCount})`
+                  : 'Archive Expired'}
+            </span>
+          </button>
 
           {verifyMessage && (
             <span className="text-xs text-emerald-400 font-medium animate-fadeIn">
@@ -547,7 +585,6 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 setTrackFilter('all');
                 setMinFitScore(0);
                 setActiveProfileId('all');
-                setHideExpired(false);
               }}
               className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs transition cursor-pointer select-none"
               title="Click to reset filters and show all jobs in all columns"
@@ -564,7 +601,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         <div className={`flex gap-4 h-full transition-all duration-200 ${isArchiveExpanded ? 'min-w-[1280px]' : 'min-w-[1040px]'}`}>
           {COLUMNS.map((col) => {
             const columnJobs = filteredJobs
-              .filter((j) => (col.id === 'TO_APPLY' ? (j.status === 'TO_APPLY' || j.status === 'WISHLIST') : j.status === col.id))
+              .filter((j) =>
+                col.id === 'TO_APPLY'
+                  ? (j.status === 'TO_APPLY' || j.status === 'WISHLIST')
+                  : col.id === 'REJECTED'
+                    ? (j.status === 'REJECTED' || j.status === 'ARCHIVED')
+                    : j.status === col.id
+              )
               .sort((a, b) => {
                 const timeA = a.updated_at ? new Date(a.updated_at).getTime() : 0;
                 const timeB = b.updated_at ? new Date(b.updated_at).getTime() : 0;

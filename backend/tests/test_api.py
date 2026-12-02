@@ -128,6 +128,15 @@ async def test_job_expiration_check_endpoints():
         assert all_res.json()["checked"] >= 1
         assert all_res.json()["expired_found"] >= 1
 
+        # Archive all expired active jobs
+        arch_res = await ac.post("/api/jobs/archive-expired")
+        assert arch_res.status_code == 200
+        arch_data = arch_res.json()
+        assert arch_data["archived"] >= 1
+        archived_job = next((j for j in arch_data["jobs"] if j["id"] == job_id), None)
+        assert archived_job is not None
+        assert archived_job["status"] == "REJECTED"
+
 
 @pytest.mark.asyncio
 async def test_search_profiles_directives_and_ingest():
