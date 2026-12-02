@@ -928,6 +928,167 @@
     return false;
   }
 
+  async function expandWorkdayExperienceSections(scopeRoot = document) {
+    // On Workday's "My Experience" step, Work Experience & Education start collapsed behind "Add" buttons
+    // with 0 mounted inputs until clicked. Expand each section ONCE if it currently has 0 entries!
+    let expandedAny = false;
+    const sectionSpecs = [
+      {
+        kind: 'work',
+        sectionSel: '[data-automation-id="workExperienceSection"]',
+        headingRe: /^work\s+experience$/i,
+        entrySel: '[data-automation-id^="workExperience-"], input[data-automation-id*="jobTitle"], input[name*="jobTitle"]',
+      },
+      {
+        kind: 'edu',
+        sectionSel: '[data-automation-id="educationSection"]',
+        headingRe: /^education$/i,
+        entrySel: '[data-automation-id^="education-"], input[data-automation-id*="school"], [data-automation-id*="degree"]',
+      },
+    ];
+
+    for (const spec of sectionSpecs) {
+      let sec = scopeRoot.querySelector?.(spec.sectionSel) || null;
+      if (!sec) {
+        // Fallback: find a heading ("Work Experience" / "Education") whose parent holds a visible "Add" button
+        const headings = querySelectorAllDeep('h2, h3, h4, legend', scopeRoot).filter((h) => (
+          isVisible(h) && spec.headingRe.test((h.innerText || h.textContent || '').trim())
+        ));
+        for (const h of headings) {
+          let cur = h.parentElement;
+          for (let d = 0; d < 3 && cur; d++) {
+            const addBtn = Array.from(cur.querySelectorAll('button')).find((b) => (
+              isVisible(b) && /^add$/i.test((b.innerText || b.textContent || '').trim())
+            ));
+            if (addBtn) { sec = cur; break; }
+            cur = cur.parentElement;
+          }
+          if (sec) break;
+        }
+      }
+      if (!sec || sec.__jpAutoExpanded) continue;
+      if (sec.querySelector(spec.entrySel)) {
+        sec.__jpAutoExpanded = true;
+        continue;
+      }
+      const addBtn = sec.querySelector('button[data-automation-id="add-button"], button[data-automation-id="Add"]')
+        || Array.from(sec.querySelectorAll('button')).find((b) => isVisible(b) && /^add$/i.test((b.innerText || b.textContent || '').trim()));
+      if (addBtn && isVisible(addBtn) && !addBtn.disabled) {
+        sec.__jpAutoExpanded = true;
+        try {
+          addBtn.click();
+          expandedAny = true;
+          await sleep(450);
+        } catch (_) {}
+      }
+    }
+    if (expandedAny) {
+      await sleep(300);
+    }
+    return expandedAny;
+  }
+
+  function isWorkdaySkillsInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    const inSkillsSec = Boolean(closestDeep(el, '[data-automation-id="skillsSection"], [data-automation-id*="skills"]'));
+    const lbl = cleanCandidateLabel(extractLabel(el) || '').toLowerCase();
+    const ph = (el.getAttribute('placeholder') || '').toLowerCase();
+    return Boolean(
+      (inSkillsSec && (el.getAttribute('data-automation-id') === 'searchBox' || lbl.includes('skill') || ph.includes('skill'))) ||
+      lbl.includes('type to add skills') ||
+      ph.includes('type to add skills')
+    );
+  }
+
+  async function fillWorkdaySkillsPicker(scopeRoot, skillsCsv) {
+    const skillsList = (skillsCsv || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 7);
+    if (!skillsList.length) return 0;
+
+    const skillsInputs = querySelectorAllDeep('input', scopeRoot).filter((el) => isVisible(el) && isWorkdaySkillsInput(el));
+    if (!skillsInputs.length) return 0;
+    const inp = skillsInputs[0];
+    if (inp.__jpSkillsFilled) return 0;
+    const sec = closestDeep(inp, '[data-automation-id="skillsSection"], [data-automation-id*="skills"]') || inp.parentElement?.parentElement;
+    // Skip if skills chips are already added
+    const existingChips = sec ? sec.querySelectorAll('[data-automation-id="selectedItem"], [data-automation-id="pill"], [class*="selectedItem"]').length : 0;
+    if (existingChips >= 3) {
+      inp.__jpSkillsFilled = true;
+      return 0;
+    }
+
+    inp.__jpSkillsFilled = true;
+    let added = 0;
+    for (const skill of skillsList) {
+      try {
+        setNativeValue(inp, skill, true);
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
+        inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
+        await sleep(550);
+
+        const optEls = querySelectorAllDeep('[data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]').filter(isVisible);
+        const skLow = skill.toLowerCase();
+        const match = optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase() === skLow)
+          || optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase().startsWith(skLow))
+          || optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase().includes(skLow));
+        if (match) {
+          match.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+          match.click();
+          added++;
+          await sleep(260);
+        }
+      } catch (_) {}
+    }
+    try {
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+      inp.blur();
+    } catch (_) {}
+    return added;
+  }
+
+  function enrichWorkdayContextLabel(el, label, sig) {
+    let out = label;
+    const workCard = closestDeep(el, '[data-automation-id^="workExperience-"]');
+    const eduCard = closestDeep(el, '[data-automation-id^="education-"]');
+    const autoId = (el.getAttribute?.('data-automation-id') || '').toLowerCase();
+    const formField = closestDeep(el, '[data-automation-id^="formField-"]');
+    const ffId = (formField?.getAttribute?.('data-automation-id') || '').toLowerCase();
+
+    if (workCard) {
+      const m = (workCard.getAttribute('data-automation-id') || '').match(/workExperience-(\d+)/i);
+      const idx = m ? m[1] : '1';
+      if (autoId.includes('datesectionmonth') || autoId.includes('month')) {
+        out = ffId.includes('end') ? `Work Experience ${idx} End Month` : `Work Experience ${idx} Start Month`;
+      } else if (autoId.includes('datesectionyear') || autoId.includes('year')) {
+        out = ffId.includes('end') ? `Work Experience ${idx} End Year` : `Work Experience ${idx} Start Year`;
+      } else if (!/work experience \d/i.test(out)) {
+        out = `${out} (Work Experience ${idx})`;
+      }
+      return out;
+    }
+
+    if (eduCard) {
+      const m = (eduCard.getAttribute('data-automation-id') || '').match(/education-(\d+)/i);
+      const idx = m ? m[1] : '1';
+      if (ffId.includes('firstyear') || ffId.includes('start')) {
+        out = autoId.includes('month') ? `Start date month (Education ${idx})` : `Start date year (Education ${idx})`;
+      } else if (ffId.includes('lastyear') || ffId.includes('end')) {
+        out = autoId.includes('month') ? `End date month (Education ${idx})` : `End date year (Education ${idx})`;
+      } else if (idx === '2' && !/education 2/i.test(out)) {
+        out = `${out} (Education 2)`;
+      }
+      return out;
+    }
+
+    if (/(?:--1|\[1\]|_1\b)/.test(sig) && /(?:school|degree|discipline|start|end|grad|education)/i.test(`${sig} ${out}`)) {
+      return `${out} (Education 2)`;
+    }
+    return out;
+  }
+
   async function runAutoFill(ctxData) {
     const job = ctxData.job || null;
     const fieldsMeta = [];
@@ -945,6 +1106,9 @@
       await waitForOverlayToClear(6000, 750);
     }
 
+    // 0.5 Expand Workday's collapsed "Work Experience" & "Education" sections if they have 0 entries yet
+    await expandWorkdayExperienceSections(scopeRoot);
+
     // 1. Collect native & Shadow DOM inputs, textareas, selects (scoped to active apply modal if open!)
     const controls = collectVisibleFormControls(scopeRoot);
     let totalControls = controls.length;
@@ -952,6 +1116,7 @@
     for (const el of controls) {
       const tag = el.tagName.toLowerCase();
       const inpType = (el.getAttribute('type') || 'text').toLowerCase();
+      if (isWorkdaySkillsInput(el)) continue; // Handled by Step 5.5 multi-chip Workday Skills picker
       if ((tag === 'input' || tag === 'textarea') && (el.value || '').trim()) continue;
       if (tag === 'select') {
         const selOpt = el.options[el.selectedIndex];
@@ -961,14 +1126,12 @@
       const rawLabel = extractLabel(el);
       let label = rawLabel.replace(/\*/g, '').trim();
       const host = getShadowHost(el);
-      const sig = `${el.name || ''} ${el.id || ''} ${host?.getAttribute?.('name') || ''} ${host?.getAttribute?.('data-test') || ''}`.toLowerCase();
+      const sig = `${el.name || ''} ${el.id || ''} ${el.getAttribute('data-automation-id') || ''} ${host?.getAttribute?.('name') || ''} ${host?.getAttribute?.('data-test') || ''}`.toLowerCase();
       if (sig.includes('eeo[race]') || sig.includes('race')) label = 'Race';
       else if (sig.includes('eeo[gender]') || sig.includes('gender')) label = 'Gender';
       else if (sig.includes('eeo[veteran]') || sig.includes('veteran')) label = 'Veteran status';
       else if (sig.includes('eeo[disability]') || sig.includes('disability')) label = 'Disability status';
-      else if (/(?:--1|\[1\]|_1\b)/.test(sig) && /(?:school|degree|discipline|start|end|grad|education)/i.test(`${sig} ${label}`)) {
-        label = `${label} (Education 2)`;
-      }
+      else label = enrichWorkdayContextLabel(el, label, sig);
 
       if (!label || label.length < 2) continue;
       const fid = `f_${seq++}`;
@@ -1282,17 +1445,16 @@
         ).toString().trim().toLowerCase();
         if (existingTxt && !isPlaceholderOnly(existingTxt)) continue;
 
+        if (isWorkdaySkillsInput(el)) continue;
         const rawLabel = extractLabel(el);
         let label = cleanCandidateLabel(rawLabel);
-        const sig = `${el.id || ''} ${el.name || ''} ${el.getAttribute('data-test') || ''} ${el.getAttribute('data-automation') || ''}`.toLowerCase();
+        const sig = `${el.id || ''} ${el.name || ''} ${el.getAttribute('data-test') || ''} ${el.getAttribute('data-automation-id') || ''} ${el.getAttribute('data-automation') || ''}`.toLowerCase();
         if (sig.includes('hispanic')) label = 'Are you Hispanic/Latino?';
         else if (sig === 'race' || sig.includes('eeo[race]')) label = 'Race';
         else if (sig === 'gender' || sig.includes('eeo[gender]')) label = 'Gender';
         else if (sig.includes('veteran')) label = 'Veteran status';
         else if (sig.includes('disability')) label = 'Disability status';
-        else if (/(?:--1|\[1\]|_1\b)/.test(sig) && /(?:school|degree|discipline|start|end|grad|education)/i.test(`${sig} ${label}`)) {
-          label = `${label} (Education 2)`;
-        }
+        else label = enrichWorkdayContextLabel(el, label, sig);
         if (!label || label.length < 2 || isNonFormChromeControl(el, label)) continue;
 
         const antFormItem = closestDeep(el, '.ant-form-item');
@@ -1423,10 +1585,10 @@
               return Array.from(curMenu.querySelectorAll('.ant-select-item-option')).filter(isVisible);
             }
             if (curMenu) {
-              return querySelectorAllDeep('.select__option, [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', curMenu)
+              return querySelectorAllDeep('.select__option, [data-automation-id="promptOption"], [role="option"], li, div[data-testid="menuListLabel"], spl-dropdown-item, ukg-list-item', curMenu)
                 .filter((o) => isVisible(o) && !o.classList?.contains('iti__country'));
             }
-            return querySelectorAllDeep('.select__option, [role="option"], spl-dropdown-item, ukg-list-item')
+            return querySelectorAllDeep('.select__option, [data-automation-id="promptOption"], [role="option"], spl-dropdown-item, ukg-list-item')
               .filter((o) => isVisible(o) && !o.classList?.contains('iti__country'));
           };
 
@@ -1530,6 +1692,25 @@
       if (filledThisPass === 0) break;
       // Give conditional fields (e.g. Greenhouse Race after Hispanic=No) a moment to mount before Pass 2
       await sleep(300);
+    }
+
+    // 5.5 Workday "Type to Add Skills" multi-chip picker
+    if (querySelectorAllDeep('input', scopeRoot).some((el) => isVisible(el) && isWorkdaySkillsInput(el))) {
+      try {
+        const skResp = await sendBg({
+          type: 'ANSWER_FIELDS',
+          payload: {
+            job_id: job?.id || null,
+            url: window.location.href,
+            fields: [{ id: 'wd_skills', label: 'Type to Add Skills', options: null, field_type: 'text', required: false }],
+          },
+        });
+        const skCsv = skResp.ok ? (skResp.data?.answers?.[0]?.answer || '') : '';
+        if (skCsv) {
+          const addedSkills = await fillWorkdaySkillsPicker(scopeRoot, skCsv);
+          filledCount += addedSkills;
+        }
+      } catch (_) {}
     }
 
     // 6. Cover letter / Hiring team message textarea fallback if still empty

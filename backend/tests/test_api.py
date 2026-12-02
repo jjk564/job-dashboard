@@ -1636,6 +1636,17 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             job, profile, ["Python"], options=["Yes", "No"], field_type="combobox",
         )["answer"] == "Yes"
 
+        # 11. Verify Workday "My Experience" Work Experience 1/2 & Type to Add Skills rules
+        assert answer_single_question("Job Title (Work Experience 1)", job, profile, ["Python"])["answer"] == "Product Service Technician"
+        assert answer_single_question("Company (Work Experience 1)", job, profile, ["Python"])["answer"] == "Hyperice"
+        assert answer_single_question("Location (Work Experience 1)", job, profile, ["Python"])["answer"] == "Watertown, MA"
+        assert answer_single_question("Work Experience 1 Start Month", job, profile, ["Python"])["answer"] == "11"
+        assert answer_single_question("Work Experience 1 Start Year", job, profile, ["Python"])["answer"] == "2025"
+        assert answer_single_question("Job Title (Work Experience 2)", job, profile, ["Python"])["answer"] == "Geek Squad Field Agent"
+        assert answer_single_question("Company (Work Experience 2)", job, profile, ["Python"])["answer"] == "Best Buy"
+        skills_ans = answer_single_question("Type to Add Skills", job, profile, ["Python", "TypeScript", "React", "SQL"])
+        assert "Python" in skills_ans["answer"] and "TypeScript" in skills_ans["answer"]
+
 
 
 

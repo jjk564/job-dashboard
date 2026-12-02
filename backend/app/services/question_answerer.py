@@ -742,6 +742,62 @@ def answer_single_question(
             "confidence": "high" if has_clearance else "medium",
         }
 
+    # 4.5 Workday / ATS Structured Work Experience Card Fields (Work Experience 1 = Hyperice, Work Experience 2 = Best Buy)
+    # Evaluated BEFORE Location & Education Date rules so "Location (Work Experience 1)" -> "Watertown, MA"
+    # and "Work Experience 1 Start Month/Year" -> "11" / "2025" instead of home location or school dates!
+    is_work_exp_1 = "work experience 1" in q or "workexperience-1" in q
+    is_work_exp_2 = "work experience 2" in q or "workexperience-2" in q
+    if is_work_exp_1 or is_work_exp_2:
+        if any(k in q for k in ("currently work here", "current role", "present")):
+            ans = "Yes" if is_work_exp_1 else "No"
+            opt = _match_option(options, [ans.lower()])
+            return {"question": q_raw, "answer": opt or ans, "category": "experience", "confidence": "high"}
+        if any(k in q for k in ("job title", "title", "position", "role")) and "description" not in q:
+            return {
+                "question": q_raw,
+                "answer": "Product Service Technician" if is_work_exp_1 else "Geek Squad Field Agent",
+                "category": "experience",
+                "confidence": "high",
+            }
+        if any(k in q for k in ("company", "employer", "organization")):
+            return {
+                "question": q_raw,
+                "answer": (current_company or "Hyperice") if is_work_exp_1 else "Best Buy",
+                "category": "experience",
+                "confidence": "high",
+            }
+        if "location" in q:
+            return {
+                "question": q_raw,
+                "answer": "Watertown, MA" if is_work_exp_1 else "Dedham, MA",
+                "category": "experience",
+                "confidence": "high",
+            }
+        if "start" in q or "from" in q:
+            if "month" in q:
+                return {"question": q_raw, "answer": "11" if is_work_exp_1 else "10", "category": "experience", "confidence": "high"}
+            if "year" in q:
+                return {"question": q_raw, "answer": "2025", "category": "experience", "confidence": "high"}
+            return {"question": q_raw, "answer": "11/2025" if is_work_exp_1 else "10/2025", "category": "experience", "confidence": "high"}
+        if "end" in q or "to" in q:
+            if is_work_exp_1:
+                return {"question": q_raw, "answer": "", "category": "experience", "confidence": "high"}
+            if "month" in q:
+                return {"question": q_raw, "answer": "10", "category": "experience", "confidence": "high"}
+            if "year" in q:
+                return {"question": q_raw, "answer": "2026", "category": "experience", "confidence": "high"}
+            return {"question": q_raw, "answer": "10/2026", "category": "experience", "confidence": "high"}
+        if any(k in q for k in ("description", "summary", "responsibilities", "duties")):
+            desc_val = (
+                "Executed systematic hardware diagnostics and root-cause analysis on complex electromechanical devices and PCBs. "
+                "Administered Microsoft Dynamics 365 CRM workflows to optimize ticket routing, RMA tracking, and SLA adherence. "
+                "Built IT workflow automation with Power Automate syncing CRM data with SharePoint and performed QA testing."
+                if is_work_exp_1
+                else "Administered endpoint environments, diagnosing Windows OS, Microsoft 365, and Teams software issues. "
+                "Secured local networks, resolved Wi-Fi and VPN issues with high first-visit resolution rates, and implemented endpoint security patching."
+            )
+            return {"question": q_raw, "answer": desc_val, "category": "experience", "confidence": "high"}
+
     # 5. Location / Relocation / Country / City / State / Postal / Street
     if any(k in q for k in ("work environment", "work setting", "preferred work style", "workplace preference")):
         opt = _match_option(options, ["any of these", "any", "fully remote", "remote", "hybrid", "flexible"])
@@ -1082,7 +1138,7 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("start date year", "start year", "from year", "attended from year", "year started")):
+    if any(k in q for k in ("start date year", "start year", "from year", "attended from year", "year started", "first year attended", "education 1 from", "education 2 from")):
         opt = _match_option(options, [edu_start_year])
         return {
             "question": q_raw,
@@ -1090,7 +1146,7 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("end date year", "end year", "graduation year", "year of graduation", "to year", "attended to year", "year ended", "year graduated")):
+    if any(k in q for k in ("end date year", "end year", "graduation year", "year of graduation", "to year", "attended to year", "year ended", "year graduated", "last year attended", "education 1 to", "education 2 to")):
         opt = _match_option(options, [edu_end_year])
         return {
             "question": q_raw,
@@ -1161,6 +1217,34 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
+
+    # 9.5 Workday / ATS Structured Work Experience & Skills Fields
+    # Handles expanded Work Experience cards (Work Experience 1 = Hyperice, Work Experience 2 = Best Buy)
+    # and Skills / "Type to Add Skills" inputs.
+    if any(k in q for k in ("type to add skills", "add skills", "technical skills", "your skills")) or q == "skills":
+        top_skills = [
+            "Python", "TypeScript", "JavaScript", "React", "SQL", "FastAPI", "Git", "Linux",
+        ]
+        # Prefer skills from candidate's inventory when available
+        if skill_map:
+            ordered = []
+            for preferred in ("python", "typescript", "javascript", "react", "sql", "fastapi", "git", "linux", "playwright", "pytest", "docker", "postgresql"):
+                if preferred in skill_map:
+                    ordered.append(preferred.upper() if preferred == "sql" else ("FastAPI" if preferred == "fastapi" else ("TypeScript" if preferred == "typescript" else ("JavaScript" if preferred == "javascript" else preferred.title()))))
+            for sk in top_skills:
+                if sk.lower() not in {x.lower() for x in ordered}:
+                    ordered.append(sk)
+            top_skills = ordered[:8]
+        return {
+            "question": q_raw,
+            "answer": ", ".join(top_skills),
+            "category": "skills",
+            "confidence": "high",
+        }
+
+    if any(k in q for k in ("i currently work here", "currently work here")):
+        opt = _match_option(options, ["yes", "true"])
+        return {"question": q_raw, "answer": opt or "Yes", "category": "experience", "confidence": "high"}
 
     # 10. Current Company / Current Title
     if any(k in q for k in (
