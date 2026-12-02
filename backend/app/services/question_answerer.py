@@ -1131,10 +1131,10 @@ def answer_single_question(
                 "category": "education",
                 "confidence": "high",
             }
-        opt = _match_option(options, ["computer science", "mathematics", "math", "information technology", "software engineering", "engineering", "other"])
+        opt = _match_option(options, ["mathematics", "computer science", "math", "mathematics & computer science", "information technology", "software engineering", "engineering", "other"])
         return {
             "question": q_raw,
-            "answer": opt or "Mathematics & Computer Science",
+            "answer": opt or ("Mathematics" if "field of study" in q else "Mathematics & Computer Science"),
             "category": "education",
             "confidence": "high",
         }
@@ -1146,7 +1146,7 @@ def answer_single_question(
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("end date year", "end year", "graduation year", "year of graduation", "to year", "attended to year", "year ended", "year graduated", "last year attended", "education 1 to", "education 2 to")):
+    if any(k in q for k in ("end date year", "end year", "graduation year", "year of graduation", "to year", "attended to year", "year ended", "year graduated", "last year attended", "education 1 to", "education 2 to", "actual or expected")):
         opt = _match_option(options, [edu_end_year])
         return {
             "question": q_raw,
@@ -1203,17 +1203,27 @@ def answer_single_question(
             opt = _match_option(options, ["yes"])
             return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
         if is_secondary_school:
-            opt = _match_option(options, ["associate's degree", "associate", "a.a.", "a.s.", "aa", "as", "2-year"])
+            opt = _match_option(options, ["associate of arts", "associate's degree", "associate", "a.a.", "a.s.", "aa", "as", "2-year"])
             return {
                 "question": q_raw,
                 "answer": opt or "Associate's Degree",
                 "category": "education",
                 "confidence": "high",
             }
-        opt = _match_option(options, ["bachelor's degree", "bachelor", "b.s.", "b.a.", "bs", "ba", "4-year", "college", "yes"])
+        # Prefer Bachelor of Arts (actual BA in Mathematics degree) & generic Bachelor's Degree
+        # BEFORE broad "bachelor" so Workday never picks "Bachelor of Commerce" or "Bachelor of Architecture"!
+        opt = _match_option(
+            options,
+            [
+                "bachelor of arts", "bachelor of arts (b.a.)", "bachelor of arts (ba)",
+                "bachelor's degree", "bachelors degree", "bachelor's",
+                "b.a.", "ba", "bachelor of science", "b.s.", "bs",
+                "4-year", "undergraduate",
+            ],
+        ) or _match_option(options, ["bachelor", "college", "yes"])
         return {
             "question": q_raw,
-            "answer": opt or "Bachelor's Degree",
+            "answer": opt or "Bachelor of Arts",
             "category": "education",
             "confidence": "high",
         }
@@ -1245,6 +1255,18 @@ def answer_single_question(
     if any(k in q for k in ("i currently work here", "currently work here")):
         opt = _match_option(options, ["yes", "true"])
         return {"question": q_raw, "answer": opt or "Yes", "category": "experience", "confidence": "high"}
+
+    if q in ("role description", "job description", "position description", "responsibilities"):
+        return {
+            "question": q_raw,
+            "answer": (
+                "Executed systematic hardware diagnostics and root-cause analysis on complex electromechanical devices and PCBs. "
+                "Administered Microsoft Dynamics 365 CRM workflows to optimize ticket routing, RMA tracking, and SLA adherence. "
+                "Built IT workflow automation with Power Automate syncing CRM data with SharePoint and performed QA testing."
+            ),
+            "category": "experience",
+            "confidence": "high",
+        }
 
     # 10. Current Company / Current Title
     if any(k in q for k in (

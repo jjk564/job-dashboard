@@ -1646,6 +1646,12 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         assert answer_single_question("Company (Work Experience 2)", job, profile, ["Python"])["answer"] == "Best Buy"
         skills_ans = answer_single_question("Type to Add Skills", job, profile, ["Python", "TypeScript", "React", "SQL"])
         assert "Python" in skills_ans["answer"] and "TypeScript" in skills_ans["answer"]
+        assert answer_single_question(
+            "Degree*", job, profile, ["Python"],
+            options=["Associate of Arts", "Bachelor of Commerce", "Bachelor of Architecture", "Bachelor of Arts", "Bachelor of Science"],
+            field_type="combobox",
+        )["answer"] == "Bachelor of Arts"
+        assert answer_single_question("Field of Study", job, profile, ["Python"])["answer"] == "Mathematics"
 
 
 

@@ -1049,35 +1049,158 @@
     return added;
   }
 
+  function isWorkdaySearchPickerInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    if (isWorkdaySkillsInput(el)) return false;
+    const autoId = (el.getAttribute('data-automation-id') || '').toLowerCase();
+    if (autoId === 'searchbox') return true;
+    const ph = (el.getAttribute('placeholder') || '').trim().toLowerCase();
+    if (ph === 'search' && closestDeep(el, '[data-automation-id*="multiSelect"], [data-automation-id*="prompt"], [data-automation-id*="education"], [data-automation-id*="workExperience"], [data-automation-id*="formField"]')) {
+      return true;
+    }
+    return false;
+  }
+
+  async function selectWorkdayPromptOption(el, answerText) {
+    const targetFull = (answerText || '').trim();
+    if (!targetFull) return false;
+    const norm = (s) => cleanCandidateLabel(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const normTarget = norm(targetFull);
+    const pickerBox = closestDeep(el, '[data-automation-id*="multiSelect"], [data-automation-id^="formField-"]') || el.parentElement?.parentElement;
+    if (pickerBox && pickerBox.querySelector('[data-automation-id="selectedItem"], [data-automation-id="pill"]')) {
+      return true;
+    }
+
+    const words = targetFull.split(/\s+/).filter(Boolean);
+    const queries = [targetFull];
+    if (words.length >= 3) {
+      queries.push(words.slice(0, 3).join(' '));
+      queries.push(words[words.length - 1]);
+    } else if (words.length === 2) {
+      queries.push(words[0]);
+    }
+    const tried = new Set();
+    for (const qTerm of queries) {
+      const qClean = qTerm.trim();
+      if (!qClean || tried.has(qClean.toLowerCase())) continue;
+      tried.add(qClean.toLowerCase());
+      try {
+        setNativeValue(el, qClean, true);
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
+        await sleep(650);
+
+        const optEls = querySelectorAllDeep('[data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]').filter(isVisible);
+        if (!optEls.length) continue;
+
+        const match =
+          optEls.find((o) => norm(o.innerText || o.textContent || '') === normTarget) ||
+          optEls.find((o) => {
+            const t = norm(o.innerText || o.textContent || '');
+            return t && (t.includes(normTarget) || normTarget.includes(t));
+          }) ||
+          (words.length >= 2 ? optEls.find((o) => {
+            const t = norm(o.innerText || o.textContent || '');
+            return words.every((w) => w.length < 3 || t.includes(w.toLowerCase()));
+          }) : null);
+
+        if (match) {
+          match.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+          match.click();
+          await sleep(220);
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+          try { el.blur(); } catch (_) {}
+          return true;
+        }
+      } catch (_) {}
+    }
+    try {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+      el.blur();
+    } catch (_) {}
+    return false;
+  }
+
+  function findWorkdayCardContext(el) {
+    // 1. Direct data-automation-id cards (workExperience-1, education-1, etc.)
+    const directWork = closestDeep(el, '[data-automation-id^="workExperience-"]');
+    if (directWork) {
+      const m = (directWork.getAttribute('data-automation-id') || '').match(/workExperience-(\d+)/i);
+      return { kind: 'work', idx: m ? m[1] : '1', card: directWork };
+    }
+    const directEdu = closestDeep(el, '[data-automation-id^="education-"]');
+    if (directEdu) {
+      const m = (directEdu.getAttribute('data-automation-id') || '').match(/education-(\d+)/i);
+      return { kind: 'edu', idx: m ? m[1] : '1', card: directEdu };
+    }
+
+    // 2. Walk up ancestors looking for Workday heading/legend text ("Work Experience 1", "Education 1")
+    //    or section wrappers (workExperienceSection / educationSection)
+    let cur = getParentDeep(el);
+    for (let d = 0; d < 12 && cur && cur.tagName !== 'BODY'; d++) {
+      const aid = (cur.getAttribute?.('data-automation-id') || '').toLowerCase();
+      if (aid === 'workexperiencesection') return { kind: 'work', idx: '1', card: cur };
+      if (aid === 'educationsection') return { kind: 'edu', idx: '1', card: cur };
+      try {
+        const heads = cur.querySelectorAll(':scope > h2, :scope > h3, :scope > h4, :scope > div > h3, :scope > div > h4, :scope > legend');
+        for (const h of heads) {
+          const txt = (h.innerText || h.textContent || '').trim();
+          const wm = txt.match(/^Work\s+Experience(?:\s+(\d+))?$/i);
+          if (wm) return { kind: 'work', idx: wm[1] || '1', card: cur };
+          const em = txt.match(/^Education(?:\s+(\d+))?$/i);
+          if (em) return { kind: 'edu', idx: em[1] || '1', card: cur };
+        }
+      } catch (_) {}
+      cur = getParentDeep(cur);
+    }
+    return null;
+  }
+
   function enrichWorkdayContextLabel(el, label, sig) {
     let out = label;
-    const workCard = closestDeep(el, '[data-automation-id^="workExperience-"]');
-    const eduCard = closestDeep(el, '[data-automation-id^="education-"]');
+    const ctx = findWorkdayCardContext(el);
     const autoId = (el.getAttribute?.('data-automation-id') || '').toLowerCase();
-    const formField = closestDeep(el, '[data-automation-id^="formField-"]');
+    const ariaLbl = (el.getAttribute?.('aria-label') || '').toLowerCase();
+    const ph = (el.getAttribute?.('placeholder') || '').trim().toLowerCase();
+    const formField = closestDeep(el, '[data-automation-id^="formField-"], fieldset, [class*="form-field"]');
     const ffId = (formField?.getAttribute?.('data-automation-id') || '').toLowerCase();
+    const ffLabel = cleanCandidateLabel(
+      formField?.querySelector?.('label, legend')?.innerText ||
+      formField?.querySelector?.('label, legend')?.textContent || ''
+    ).toLowerCase();
 
-    if (workCard) {
-      const m = (workCard.getAttribute('data-automation-id') || '').match(/workExperience-(\d+)/i);
-      const idx = m ? m[1] : '1';
-      if (autoId.includes('datesectionmonth') || autoId.includes('month')) {
-        out = ffId.includes('end') ? `Work Experience ${idx} End Month` : `Work Experience ${idx} Start Month`;
-      } else if (autoId.includes('datesectionyear') || autoId.includes('year')) {
-        out = ffId.includes('end') ? `Work Experience ${idx} End Year` : `Work Experience ${idx} Start Year`;
-      } else if (!/work experience \d/i.test(out)) {
+    const isMonthPart = autoId.includes('datesectionmonth') || ariaLbl === 'month' || ph === 'mm';
+    const isYearPart = autoId.includes('datesectionyear') || ariaLbl === 'year' || ph === 'yyyy';
+    const isMonthYearCombined = ph === 'mm/yyyy';
+    const isEndDate = ffId.includes('end') || ffId.includes('lastyear') || /\b(?:to|end|actual or expected)\b/.test(ffLabel) || /\b(?:to|end|actual or expected)\b/.test(out.toLowerCase());
+    const isStartDate = !isEndDate && (ffId.includes('start') || ffId.includes('firstyear') || /\b(?:from|start)\b/.test(ffLabel) || /\b(?:from|start)\b/.test(out.toLowerCase()));
+
+    if (ctx && ctx.kind === 'work') {
+      const idx = ctx.idx || '1';
+      if (isMonthPart) {
+        return isEndDate ? `Work Experience ${idx} End Month` : `Work Experience ${idx} Start Month`;
+      }
+      if (isYearPart) {
+        return isEndDate ? `Work Experience ${idx} End Year` : `Work Experience ${idx} Start Year`;
+      }
+      if (isMonthYearCombined || (isStartDate && (!out || out.toLowerCase() === 'from')) || (isEndDate && (!out || out.toLowerCase() === 'to'))) {
+        return isEndDate ? `Work Experience ${idx} End Date` : `Work Experience ${idx} Start Date`;
+      }
+      if (!/work experience \d/i.test(out)) {
         out = `${out} (Work Experience ${idx})`;
       }
       return out;
     }
 
-    if (eduCard) {
-      const m = (eduCard.getAttribute('data-automation-id') || '').match(/education-(\d+)/i);
-      const idx = m ? m[1] : '1';
-      if (ffId.includes('firstyear') || ffId.includes('start')) {
-        out = autoId.includes('month') ? `Start date month (Education ${idx})` : `Start date year (Education ${idx})`;
-      } else if (ffId.includes('lastyear') || ffId.includes('end')) {
-        out = autoId.includes('month') ? `End date month (Education ${idx})` : `End date year (Education ${idx})`;
-      } else if (idx === '2' && !/education 2/i.test(out)) {
+    if (ctx && ctx.kind === 'edu') {
+      const idx = ctx.idx || '1';
+      if (isStartDate || ffId.includes('firstyear') || ffId.includes('start')) {
+        return isMonthPart ? `Start date month (Education ${idx})` : `Start date year (Education ${idx})`;
+      }
+      if (isEndDate || ffId.includes('lastyear') || ffId.includes('end')) {
+        return isMonthPart ? `End date month (Education ${idx})` : `End date year (Education ${idx})`;
+      }
+      if (idx === '2' && !/education 2/i.test(out)) {
         out = `${out} (Education 2)`;
       }
       return out;
@@ -1327,12 +1450,22 @@
           if (meta.inpType === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(valToSet)) {
             manualFields.push(meta.label); highlightManual(meta.el, meta.label); continue;
           }
-          const isAuto = meta.kind === 'input' && isAutocompleteInput(meta.el);
-          setNativeValue(meta.el, valToSet, isAuto);
-          if (isAuto) {
-            await trySelectAutocompleteSuggestion(meta.el, valToSet);
+          if (meta.kind === 'input' && isWorkdaySearchPickerInput(meta.el)) {
+            const picked = await selectWorkdayPromptOption(meta.el, valToSet);
+            if (picked) {
+              filledCount++;
+            } else {
+              manualFields.push(meta.label);
+              highlightManual(meta.el, meta.label);
+            }
+          } else {
+            const isAuto = meta.kind === 'input' && isAutocompleteInput(meta.el);
+            setNativeValue(meta.el, valToSet, isAuto);
+            if (isAuto) {
+              await trySelectAutocompleteSuggestion(meta.el, valToSet);
+            }
+            filledCount++;
           }
-          filledCount++;
         } else if (meta.kind === 'select') {
           const opts = Array.from(meta.el.options);
           const ansLow = ans.toLowerCase();
