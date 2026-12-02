@@ -591,10 +591,23 @@ def test_location_commute_radius_and_remote_filtering():
     target_loc = "Boston, Massachusetts (Remote)"
     radius = 50
 
-    # 1. Parsing multi-segment locations
+    # 1. Parsing multi-segment locations & full home address with ZIP
     assert parse_city_state("SF, Mountain View, CA") == ("mountain view", "ca")
     assert parse_city_state("Boston, Massachusetts (Remote)") == ("boston", "ma")
     assert parse_city_state("Cambridge, MA") == ("cambridge", "ma")
+    assert parse_city_state("41 Colonels Drive, 33, Weymouth, MA, 02189") == ("weymouth", "ma")
+    assert parse_city_state("Weymouth, MA 02189") == ("weymouth", "ma")
+
+    # 1b. Strict 25-mile radius from home address (41 Colonels Drive, 33, Weymouth, MA, 02189)
+    home = "41 Colonels Drive, 33, Weymouth, MA, 02189"
+    assert is_job_in_range("Boston, MA", home, radius_miles=25, workplace_type="hybrid", include_remote=True) is True
+    assert is_job_in_range("Cambridge, MA", home, radius_miles=25, workplace_type="onsite", include_remote=True) is True
+    assert is_job_in_range("Waltham, MA", home, radius_miles=25, workplace_type="hybrid", include_remote=True) is True
+    assert is_job_in_range("Remote, USA", home, radius_miles=25, workplace_type="remote", include_remote=True) is True
+    assert is_job_in_range("Marlborough, MA", home, radius_miles=25, workplace_type="hybrid", include_remote=True) is False
+    assert is_job_in_range("Providence, RI, USA", home, radius_miles=25, workplace_type="hybrid", include_remote=True) is False
+    assert is_job_in_range("Windsor, CT", home, radius_miles=25, workplace_type="onsite", include_remote=True) is False
+    assert is_job_in_range("Mountain View, California; San Francisco, California", home, radius_miles=25, workplace_type="hybrid", include_remote=True) is False
 
     # 2. Pure Remote jobs anywhere in the US must be accepted
     assert is_job_in_range(

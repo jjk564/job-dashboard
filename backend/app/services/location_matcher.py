@@ -117,17 +117,85 @@ US_CITY_COORDINATES: Dict[Tuple[str, str], Tuple[float, float]] = {
     ("princeton", "nj"): (40.3573, -74.6672),
 
     # Massachusetts & New England
+    ("weymouth", "ma"): (42.2070, -70.9495),
+    ("south weymouth", "ma"): (42.1726, -70.9490),
+    ("north weymouth", "ma"): (42.2387, -70.9531),
+    ("east weymouth", "ma"): (42.2121, -70.9228),
+    ("braintree", "ma"): (42.2079, -71.0023),
+    ("quincy", "ma"): (42.2529, -71.0023),
+    ("hingham", "ma"): (42.2418, -70.8898),
+    ("cohasset", "ma"): (42.2418, -70.8037),
+    ("hull", "ma"): (42.3012, -70.9034),
+    ("scituate", "ma"): (42.1959, -70.7259),
+    ("norwell", "ma"): (42.1615, -70.8212),
+    ("hanover", "ma"): (42.1132, -70.8120),
+    ("rockland", "ma"): (42.1307, -70.9162),
+    ("abington", "ma"): (42.1048, -70.9453),
+    ("whitman", "ma"): (42.0807, -70.9356),
+    ("holbrook", "ma"): (42.1551, -71.0087),
+    ("randolph", "ma"): (42.1626, -71.0412),
+    ("milton", "ma"): (42.2495, -71.0662),
+    ("canton", "ma"): (42.1584, -71.1448),
+    ("stoughton", "ma"): (42.1251, -71.1023),
+    ("brockton", "ma"): (42.0834, -71.0184),
+    ("dedham", "ma"): (42.2418, -71.1662),
+    ("westwood", "ma"): (42.2143, -71.2245),
+    ("norwood", "ma"): (42.1945, -71.1995),
+    ("sharon", "ma"): (42.1237, -71.1787),
     ("boston", "ma"): (42.3601, -71.0589),
+    ("brookline", "ma"): (42.3318, -71.1212),
     ("cambridge", "ma"): (42.3736, -71.1097),
     ("somerville", "ma"): (42.3876, -71.0995),
-    ("waltham", "ma"): (42.3765, -71.2356),
-    ("burlington", "ma"): (42.5048, -71.1956),
+    ("chelsea", "ma"): (42.3918, -71.0328),
+    ("everett", "ma"): (42.4084, -71.0537),
+    ("revere", "ma"): (42.4084, -71.0120),
+    ("malden", "ma"): (42.4251, -71.0662),
+    ("medford", "ma"): (42.4184, -71.1062),
+    ("arlington", "ma"): (42.4154, -71.1564),
+    ("belmont", "ma"): (42.3959, -71.1787),
+    ("watertown", "ma"): (42.3709, -71.1828),
     ("newton", "ma"): (42.3370, -71.2092),
-    ("quincy", "ma"): (42.2529, -71.0023),
+    ("needham", "ma"): (42.2834, -71.2328),
+    ("wellesley", "ma"): (42.2968, -71.2924),
+    ("waltham", "ma"): (42.3765, -71.2356),
+    ("natick", "ma"): (42.2834, -71.3468),
+    ("framingham", "ma"): (42.2793, -71.4162),
+    ("marlborough", "ma"): (42.3459, -71.5523),
+    ("westborough", "ma"): (42.2695, -71.6162),
+    ("melrose", "ma"): (42.4584, -71.0662),
+    ("saugus", "ma"): (42.4651, -71.0101),
+    ("lynn", "ma"): (42.4668, -70.9495),
+    ("winchester", "ma"): (42.4523, -71.1370),
+    ("stoneham", "ma"): (42.4801, -71.0978),
+    ("wakefield", "ma"): (42.5037, -71.0723),
+    ("woburn", "ma"): (42.4793, -71.1523),
+    ("lexington", "ma"): (42.4473, -71.2245),
+    ("bedford", "ma"): (42.4906, -71.2760),
+    ("burlington", "ma"): (42.5048, -71.1956),
+    ("concord", "ma"): (42.4604, -71.3489),
+    ("salem", "ma"): (42.5195, -70.8967),
+    ("peabody", "ma"): (42.5279, -70.9287),
+    ("danvers", "ma"): (42.5751, -70.9301),
+    ("beverly", "ma"): (42.5584, -70.8800),
+    ("andover", "ma"): (42.6583, -71.1368),
+    ("lowell", "ma"): (42.6334, -71.3162),
+    ("lawrence", "ma"): (42.7070, -71.1631),
+    ("foxborough", "ma"): (42.0654, -71.2478),
+    ("mansfield", "ma"): (42.0334, -71.2189),
+    ("plymouth", "ma"): (41.9584, -70.6673),
+    ("taunton", "ma"): (41.9001, -71.0898),
+    ("attleboro", "ma"): (41.9445, -71.2856),
+    ("fall river", "ma"): (41.7015, -71.1550),
+    ("new bedford", "ma"): (41.6362, -70.9342),
     ("worcester", "ma"): (42.2626, -71.8023),
+    ("springfield", "ma"): (42.1015, -72.5898),
     ("providence", "ri"): (41.8240, -71.4128),
     ("hartford", "ct"): (41.7658, -72.6734),
+    ("windsor", "ct"): (41.8526, -72.6437),
     ("stamford", "ct"): (41.0534, -73.5387),
+    ("nashua", "nh"): (42.7654, -71.4676),
+    ("manchester", "nh"): (42.9956, -71.4548),
+    ("portland", "me"): (43.6591, -70.2568),
 
     # Illinois & Midwest
     ("chicago", "il"): (41.8781, -87.6298),
@@ -232,28 +300,32 @@ def parse_city_state(loc_str: str) -> Tuple[Optional[str], Optional[str]]:
     if re.fullmatch(r'(?:remote|us|usa|united states|anywhere|north america|work from home|wfh)(?:\s*\(.*?\))?', cleaned):
         return None, None
 
-    # Strip extraneous noise prefixes/suffixes like '(hybrid)', 'hybrid - ', '[onsite]', etc.
-    cleaned = re.sub(r'\b(?:hybrid|onsite|on-site|in-office|remote eligible|remote-friendly|office)\b', '', cleaned, flags=re.I)
+    # Strip extraneous noise prefixes/suffixes like '(hybrid)', 'hybrid - ', '[onsite]', ZIP codes, etc.
+    cleaned = re.sub(r'\b(?:hybrid|onsite|on-site|in-office|in office|remote eligible|remote-friendly|office)\b', '', cleaned, flags=re.I)
     cleaned = re.sub(r'[\(\)\[\]]+', ' ', cleaned)
+    cleaned = re.sub(r'\b\d{5}(?:-\d{4})?\b', '', cleaned)
     cleaned = re.sub(r'\s*-\s*', ', ', cleaned)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip(', ')
 
-    # 1. Look for patterns like "City, ST", "City, State Name", or multi-city "SF, Mountain View, CA"
-    parts = [p.strip() for p in cleaned.split(',') if p.strip()]
+    # 1. Look for patterns like "City, ST", "City, State Name", "Street, Apt, City, ST", or "City, ST, USA"
+    parts = [
+        p.strip() for p in cleaned.split(',')
+        if p.strip() and p.strip().lower() not in ("usa", "u.s.a.", "us", "u.s.", "united states", "united states of america")
+    ]
     if len(parts) >= 2:
         # Check last part first for state code or name
         last_words = parts[-1].split()
         if last_words:
             cand_last = last_words[0].lower()
             if cand_last in US_STATE_CODES:
-                city = parts[-2] if len(parts) > 2 else parts[0]
+                city = parts[-2]
                 return city, cand_last
             if cand_last in US_STATE_NAME_TO_CODE:
-                city = parts[-2] if len(parts) > 2 else parts[0]
+                city = parts[-2]
                 return city, US_STATE_NAME_TO_CODE[cand_last]
             full_last = " ".join(last_words[:2]).lower()
             if full_last in US_STATE_NAME_TO_CODE:
-                city = parts[-2] if len(parts) > 2 else parts[0]
+                city = parts[-2]
                 return city, US_STATE_NAME_TO_CODE[full_last]
 
         # Check second part for format like "City, ST, USA"
@@ -365,14 +437,32 @@ def is_job_in_range(
         return bool(include_remote)
 
     # 2. At this point, the job expects on-site presence (Hybrid or On-site)
+    # Support semicolon/pipe-separated multi-office strings (e.g. "Mountain View, CA; Boston, MA"):
+    # matches if ANY listed office is within effective_radius of target_location!
+    if any(sep in (job_location or "") for sep in (";", "|")):
+        sub_locs = [seg.strip() for seg in re.split(r"[;|]+", job_location or "") if seg.strip()]
+        if len(sub_locs) > 1:
+            return any(
+                is_job_in_range(
+                    job_location=sub,
+                    target_location=target_location,
+                    radius_miles=radius_miles,
+                    workplace_type=workplace_type,
+                    is_remote=False,
+                    include_remote=include_remote,
+                    title=title,
+                )
+                for sub in sub_locs
+            )
+
     # Parse target location and job location
     t_city, t_state = parse_city_state(target_location)
     j_city, j_state = parse_city_state(job_location)
 
     # Effective radius in miles
-    effective_radius = 50.0
+    effective_radius = 25.0
     if radius_miles is not None:
-        effective_radius = float(radius_miles) if radius_miles > 0 else 50.0
+        effective_radius = float(radius_miles) if radius_miles > 0 else 25.0
 
     # 3. Coordinate distance calculation
     t_coords = get_location_coordinates(t_city, t_state)

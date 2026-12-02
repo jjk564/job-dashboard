@@ -487,8 +487,9 @@ async def process_single_job_autopilot(
         }
 
     # 5.5. Verify location and remote eligibility before attempting autonomous submission
-    target_loc = (profile_dict.get("location") or "").strip() or "Boston, MA"
-    radius_mi = 50
+    # Criteria: Remote, OR Hybrid/Local within radius_miles (default 25 mi) of home address (Weymouth, MA 02189)
+    target_loc = _clean_profile_location(profile_dict.get("location")) or "Weymouth, MA 02189"
+    radius_mi = 25
     if not is_job_in_range(
         job_location=job.location or "",
         target_location=target_loc,
@@ -498,19 +499,18 @@ async def process_single_job_autopilot(
         title=job.title or "",
     ):
         reason = (
-            f"Need to Apply: Position is {job.workplace_type or 'on-site'} in {job.location or 'unspecified location'}, "
-            f"outside your {radius_mi}-mile commute radius from {target_loc} (remote or local commute only) "
-            f"— Tailored Resume, Cover Letter & {len(qa_list)} answers ready"
+            f"Archived: Position is {job.workplace_type or 'on-site'} in {job.location or 'unspecified location'}, "
+            f"outside your {radius_mi}-mile commute radius from {target_loc} (Remote or within {radius_mi} mi only)"
         )
-        job.status = "TO_APPLY"
-        job.autopilot_status = "needs_manual_apply"
+        job.status = "ARCHIVED"
+        job.autopilot_status = "skipped"
         job.autopilot_reason = reason
         job.updated_at = datetime.utcnow()
         db.add(
             ApplicationActivity(
                 job_id=job.id,
-                activity_type="autopilot_queued",
-                title="Routed to Need to Apply (Location / Remote Preference)",
+                activity_type="status_change",
+                title="Archived by Autopilot (Outside 25-Mile Commute Radius)",
                 details=reason,
             )
         )
@@ -520,11 +520,11 @@ async def process_single_job_autopilot(
             "title": job.title,
             "company": job.company,
             "fit_score": score,
-            "outcome": "needs_manual_apply",
-            "status": "TO_APPLY",
+            "outcome": "skipped_out_of_range",
+            "status": "ARCHIVED",
             "reason": reason,
-            "documents_generated": True,
-            "questions_answered": len(qa_list),
+            "documents_generated": False,
+            "questions_answered": 0,
         }
 
     # 6. Attempt Autonomous Submission via Playwright ATS engine
@@ -657,9 +657,9 @@ async def _fast_scrape_for_profile(
     Returns (combined_jobs, sources_breakdown).
     """
     us_only = sp_dict.get("us_only", True)
-    raw_loc = (sp_dict.get("location") or "").strip() or (profile_dict.get("location") or "").strip()
-    location = _clean_profile_location(raw_loc)
-    radius = sp_dict.get("radius_miles") or 50
+    raw_loc = (sp_dict.get("location") or "").strip() or (profile_dict.get("location") or "").strip() or "Weymouth, MA 02189"
+    location = _clean_profile_location(raw_loc) or "Weymouth, MA 02189"
+    radius = sp_dict.get("radius_miles") or 25
     include_remote = sp_dict.get("remote_pref", "any") in ("any", "remote")
 
     sp_name_low = (sp_dict.get("name") or "").lower()
@@ -971,14 +971,16 @@ async def run_autopilot_cycle(
                     if (url_clean and url_clean.lower() in existing_urls) or dedup_key in existing_keys:
                         continue
 
-                    wp = (item.get("workplace_type") or item.get("remote_type") or "remote").lower()
-                    if wp not in ("remote", "hybrid", "onsite"):
-                        wp = "remote" if "remote" in loc.lower() else "onsite"
+                    raw_wp = (item.get("workplace_type") or item.get("remote_type") or "").lower().strip()
+                    if raw_wp in ("remote", "hybrid", "onsite"):
+                        wp = raw_wp
+                    else:
+                        wp = "remote" if "remote" in f"{loc} {title}".lower() and "hybrid" not in f"{loc} {title}".lower() else "onsite"
 
-                    # Location & Commute radius check:
-                    # Non-remote (hybrid or onsite) jobs must be within radius_miles of target location
-                    target_loc = (sp_dict.get("location") or "").strip() or (profile_dict.get("location") or "").strip() or "Boston, MA"
-                    radius_mi = sp_dict.get("radius_miles") or 50
+                    # Strict Location & Commute radius check:
+                    # Must be Remote, OR Hybrid/Local within radius_miles (default 25 mi) of home address (Weymouth, MA 02189)
+                    target_loc = _clean_profile_location(sp_dict.get("location")) or _clean_profile_location(profile_dict.get("location")) or "Weymouth, MA 02189"
+                    radius_mi = sp_dict.get("radius_miles") or 25
                     include_remote = sp_dict.get("remote_pref", "any") in ("any", "remote")
                     if not is_job_in_range(
                         job_location=loc,
