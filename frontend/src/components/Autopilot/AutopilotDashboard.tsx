@@ -44,7 +44,6 @@ const AUTOPILOT_BOARD_GROUPS: {
       { id: 'hadoku', label: 'Hadoku 200+ ATS' },
       { id: 'themuse', label: 'The Muse' },
       { id: 'himalayas', label: 'Himalayas' },
-      { id: 'remoteok', label: 'RemoteOK' },
       { id: 'jobicy', label: 'Jobicy' },
     ],
   },

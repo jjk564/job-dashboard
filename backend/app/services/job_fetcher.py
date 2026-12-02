@@ -517,52 +517,57 @@ def matches_query(
 
 
 
-# 1. RemoteOK
+# Paid / paywalled / subscription-gated job boards excluded from all scrapers & aggregators
+PAID_OR_PAYWALLED_DOMAINS = (
+    "remoteok.com",
+    "remoteok.io",
+    "weworkremotely.com",
+    "flexjobs.com",
+    "virtualvocations.com",
+    "theladders.com",
+    "remotive.com",
+    "remotive.io",
+    "remote.co",
+    "jobleads.com",
+    "4dayweek.io",
+    "workingnomads.com",
+    "workingnomads.co",
+    "dynamitejobs.com",
+    "nodesk.co",
+)
+
+PAID_OR_PAYWALLED_SOURCES = {
+    "remoteok",
+    "remote_ok",
+    "weworkremotely",
+    "flexjobs",
+    "virtualvocations",
+    "theladders",
+    "ladders",
+    "remotive",
+    "remote.co",
+    "jobleads",
+    "4dayweek",
+    "workingnomads",
+    "dynamitejobs",
+}
+
+
+def is_paid_or_paywalled_job(url: Optional[str] = None, source: Optional[str] = None) -> bool:
+    """Returns True if a listing comes from a paid, subscription-gated, or paywalled job board."""
+    src_low = (source or "").strip().lower()
+    if src_low in PAID_OR_PAYWALLED_SOURCES:
+        return True
+    url_low = (url or "").strip().lower()
+    if not url_low:
+        return False
+    return any(dom in url_low for dom in PAID_OR_PAYWALLED_DOMAINS)
+
+
+# 1. RemoteOK (Disabled — requires paid subscription/premium to apply)
 async def fetch_remoteok_jobs(query: Optional[str] = None, us_only: bool = True) -> List[Dict[str, Any]]:
-    """Fetch tech & remote jobs from RemoteOK public API."""
-    url = "https://remoteok.com/api"
-    results = []
-    try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.get(url, headers=HEADERS)
-            if resp.status_code == 200:
-                data = resp.json()
-                jobs = [j for j in data if isinstance(j, dict) and "position" in j]
-                for j in jobs:
-                    title = j.get("position", "")
-                    company = j.get("company", "")
-                    tags = j.get("tags", [])
-                    description = clean_html(j.get("description", ""))
-                    apply_url = j.get("url", "")
-                    location = j.get("location", "Remote") or "Remote"
-                    salary_min = float(j.get("salary_min", 0)) if j.get("salary_min") else None
-                    salary_max = float(j.get("salary_max", 0)) if j.get("salary_max") else None
-
-                    # US filter
-                    if us_only and not is_us_eligible(location=location, title=title, text=description):
-                        continue
-
-                    if not matches_query(query, title, company, tags, description, location=location, workplace_type="remote"):
-                        continue
-
-                    results.append({
-                        "title": title,
-                        "company": company,
-                        "location": location,
-                        "workplace_type": "remote",
-                        "url": apply_url,
-                        "salary_min": salary_min,
-                        "salary_max": salary_max,
-                        "salary_currency": "USD",
-                        "tags": tags,
-                        "description": description,
-                        "source": "remoteok",
-                    })
-                    if len(results) >= 60:
-                        break
-    except Exception as e:
-        logger.warning(f"Error fetching RemoteOK jobs: {e}")
-    return results
+    """Disabled: RemoteOK is excluded as a paid/paywalled board."""
+    return []
 
 # 2. Arbeitnow
 async def fetch_arbeitnow_jobs(query: Optional[str] = None, us_only: bool = True) -> List[Dict[str, Any]]:
@@ -2652,6 +2657,8 @@ async def fetch_hadoku_scraper_jobs(
                 is_rem = wp_raw == "remote" or "remote" in loc.lower() or "remote" in title_lower
                 wp = "remote" if is_rem else ("onsite" if wp_raw in ("onsite", "on_site") else "hybrid")
                 ats_tag = (item.get("ats") or item.get("source_site") or "hadoku").lower()
+                if is_paid_or_paywalled_job(apply_url, ats_tag):
+                    continue
                 slug_tag = (item.get("slug") or "").lower()
                 role_level = (item.get("role_level") or "").lower()
                 tags = [t for t in ["hadoku", ats_tag, slug_tag, role_level, "remote" if is_rem else ""] if t]
@@ -2762,8 +2769,6 @@ async def search_aggregated_jobs(
             tasks.append(fetch_himalayas_jobs(query, us_only=us_only))
         if source_lower in ("all", "hackernews"):
             tasks.append(fetch_hackernews_jobs(query, us_only=us_only))
-        if source_lower in ("all", "remoteok"):
-            tasks.append(fetch_remoteok_jobs(query, us_only=us_only))
 
     results_lists = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -2771,7 +2776,7 @@ async def search_aggregated_jobs(
     for r in results_lists:
         if isinstance(r, list):
             for item in r:
-                if "weworkremotely.com" in (item.get("url") or "").lower() or (item.get("source") or "").lower() == "weworkremotely":
+                if is_paid_or_paywalled_job(item.get("url"), item.get("source")):
                     continue
                 combined.append(item)
         elif isinstance(r, Exception):

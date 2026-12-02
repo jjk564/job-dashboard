@@ -286,7 +286,6 @@ const SOURCE_FILTERS = [
   { id: 'jobicy', label: 'Jobicy' },
   { id: 'himalayas', label: 'Himalayas' },
   { id: 'hackernews', label: 'HN "Who is Hiring?"' },
-  { id: 'remoteok', label: 'RemoteOK' },
   { id: 'adzuna', label: 'Adzuna API' },
 ];
 
@@ -1682,8 +1681,6 @@ export const JobDiscovery: React.FC<JobDiscoveryProps> = ({ pipelineJobs, onJobA
         return 'bg-orange-950/60 text-orange-300 border-orange-800/50';
       case 'adzuna':
         return 'bg-emerald-950/60 text-emerald-300 border-emerald-800/50';
-      case 'remoteok':
-        return 'bg-purple-950/60 text-purple-300 border-purple-800/50';
       case 'arbeitnow':
         return 'bg-sky-950/60 text-sky-300 border-sky-800/50';
       case 'jobicy':
@@ -2218,7 +2215,7 @@ export const JobDiscovery: React.FC<JobDiscoveryProps> = ({ pipelineJobs, onJobA
               Discover Active Tech Opportunities
             </h1>
             <p className="text-slate-400 text-sm">
-              Searches directly across <span className="text-slate-200 font-medium">Big Tech Careers (Google, Microsoft, Amazon, Apple, NVIDIA, Netflix, Salesforce)</span>, <span className="text-slate-200 font-medium">25+ Top Tech ATS Boards (OpenAI, Anthropic, Stripe, Cloudflare, Databricks...)</span>, <span className="text-slate-200 font-medium">SimplifyJobs (Entry-Level &amp; New Grad)</span>, <span className="text-slate-200 font-medium">LinkedIn</span>, <span className="text-slate-200 font-medium">Glassdoor</span>, <span className="text-slate-200 font-medium">Indeed</span>, <span className="text-slate-200 font-medium">ZipRecruiter</span>, <span className="text-slate-200 font-medium">The Muse</span>, <span className="text-slate-200 font-medium">Himalayas</span>, <span className="text-slate-200 font-medium">Hacker News</span>, and <span className="text-slate-200 font-medium">RemoteOK</span>.
+              Searches directly across <span className="text-slate-200 font-medium">Big Tech Careers (Google, Microsoft, Amazon, Apple, NVIDIA, Netflix, Salesforce)</span>, <span className="text-slate-200 font-medium">25+ Top Tech ATS Boards (OpenAI, Anthropic, Stripe, Cloudflare, Databricks...)</span>, <span className="text-slate-200 font-medium">SimplifyJobs (Entry-Level &amp; New Grad)</span>, <span className="text-slate-200 font-medium">LinkedIn</span>, <span className="text-slate-200 font-medium">Glassdoor</span>, <span className="text-slate-200 font-medium">Indeed</span>, <span className="text-slate-200 font-medium">ZipRecruiter</span>, <span className="text-slate-200 font-medium">The Muse</span>, <span className="text-slate-200 font-medium">Himalayas</span>, and <span className="text-slate-200 font-medium">Hacker News</span>.
             </p>
 
             {/* Quick Career Track Presets */}

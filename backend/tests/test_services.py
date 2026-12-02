@@ -108,9 +108,22 @@ async def test_search_aggregated_jobs_sources():
     assert not is_us_eligible("Berlin, Germany", "Software Engineer (m/w/d)", "Festanstellung in Berlin")
     assert not is_us_eligible("London, UK", "Senior Backend Engineer", "Europe only role")
 
-    # Confirm WeWorkRemotely paid platform is excluded from aggregated search
+    # Confirm paid / paywalled job boards (RemoteOK, WeWorkRemotely, FlexJobs, Remotive, etc.) are excluded
+    from app.services.job_fetcher import is_paid_or_paywalled_job
+
     jobs_wwr = await search_aggregated_jobs(query="engineer", source="weworkremotely")
     assert jobs_wwr == []
+    jobs_rok = await search_aggregated_jobs(query="engineer", source="remoteok")
+    assert jobs_rok == []
+
+    assert is_paid_or_paywalled_job("https://remoteOK.com/remote-jobs/123", "remoteok")
+    assert is_paid_or_paywalled_job("https://weworkremotely.com/remote-jobs/123", "hadoku")
+    assert is_paid_or_paywalled_job("https://www.flexjobs.com/publicjobs/123", "indeed")
+    assert is_paid_or_paywalled_job("https://remotive.com/remote-jobs/software-dev/123", "hadoku")
+    assert is_paid_or_paywalled_job("https://www.theladders.com/job/123", "indeed")
+    assert is_paid_or_paywalled_job("https://www.virtualvocations.com/job/123", "indeed")
+    assert not is_paid_or_paywalled_job("https://job-boards.greenhouse.io/stripe/jobs/123", "company_boards")
+    assert not is_paid_or_paywalled_job("https://www.indeed.com/viewjob?jk=abc123", "indeed")
 
 
 def test_entry_level_matching():

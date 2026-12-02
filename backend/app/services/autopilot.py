@@ -47,10 +47,10 @@ from .job_fetcher import (
     fetch_indeed_jobs,
     fetch_jobicy_jobs,
     fetch_linkedin_jobs,
-    fetch_remoteok_jobs,
     fetch_simplify_jobs,
     fetch_themuse_jobs,
     fetch_ziprecruiter_jobs,
+    is_paid_or_paywalled_job,
     search_aggregated_jobs,
 )
 from .matcher import analyze_job_fit
@@ -763,7 +763,7 @@ async def _fast_scrape_for_profile(
             timeout_sec=10.0,
         ))
 
-    # 3. Curated & Remote boards (The Muse, Himalayas, RemoteOK, Jobicy)
+    # 3. Curated & Remote boards (The Muse, Himalayas, Jobicy — paid/paywalled boards excluded)
     if use_all or "themuse" in active_sources_set:
         tasks.append(_safe_named_fetch(
             "themuse",
@@ -774,12 +774,6 @@ async def _fast_scrape_for_profile(
         tasks.append(_safe_named_fetch(
             "himalayas",
             fetch_himalayas_jobs(primary_query, us_only=us_only),
-            timeout_sec=10.0,
-        ))
-    if use_all or "remoteok" in active_sources_set:
-        tasks.append(_safe_named_fetch(
-            "remoteok",
-            fetch_remoteok_jobs(primary_query, us_only=us_only),
             timeout_sec=10.0,
         ))
     if use_all or "jobicy" in active_sources_set:
@@ -797,8 +791,7 @@ async def _fast_scrape_for_profile(
             src_name, items = res_tuple
             filtered_items = [
                 it for it in items
-                if "weworkremotely.com" not in (it.get("url") or "").lower()
-                and (it.get("source") or "").lower() != "weworkremotely"
+                if not is_paid_or_paywalled_job(it.get("url"), it.get("source"))
             ]
             sources_breakdown[src_name] = len(filtered_items)
             combined.extend(filtered_items)
@@ -827,7 +820,7 @@ def _select_source_balanced_candidates(
     preferred_order = [
         "indeed", "linkedin", "glassdoor", "ziprecruiter", "bigtech",
         "company_boards", "simplify", "hadoku", "themuse", "himalayas",
-        "remoteok", "jobicy",
+        "jobicy",
     ]
     ordered_sources = [s for s in preferred_order if s in by_source] + [
         s for s in by_source if s not in preferred_order
