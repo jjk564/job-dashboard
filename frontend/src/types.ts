@@ -164,6 +164,9 @@ export interface AutopilotConfig {
   headless: boolean;
   require_full_qa_confidence: boolean;
   ai_provider: string;
+  qa_api_key?: string;
+  qa_api_key_configured?: boolean;
+  qa_model?: string;
   blocked_companies: string[];
   imap_server?: string;
   imap_email?: string;

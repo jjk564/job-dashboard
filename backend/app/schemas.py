@@ -318,6 +318,8 @@ class AutopilotConfigUpdate(BaseModel):
     headless: Optional[bool] = None
     require_full_qa_confidence: Optional[bool] = None
     ai_provider: Optional[str] = None
+    qa_api_key: Optional[str] = None
+    qa_model: Optional[str] = None
     blocked_companies: Optional[List[str]] = None
     imap_server: Optional[str] = None
     imap_email: Optional[str] = None
@@ -337,6 +339,8 @@ class AutopilotConfigResponse(BaseModel):
     headless: bool = True
     require_full_qa_confidence: bool = True
     ai_provider: str = "hadoku"
+    qa_api_key_configured: bool = False
+    qa_model: str = ""
     blocked_companies: List[str] = Field(default_factory=list)
     imap_server: str = "imap.gmail.com"
     imap_email: str = ""

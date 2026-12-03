@@ -305,6 +305,8 @@ class AutopilotConfig(Base):
     headless = Column(Boolean, default=True)
     require_full_qa_confidence = Column(Boolean, default=True)
     ai_provider = Column(String(50), default="hadoku")
+    qa_api_key = Column(String(255), default="")
+    qa_model = Column(String(120), default="")
     blocked_companies_json = Column(Text, default="[]")
     imap_server = Column(String(255), default="imap.gmail.com")
     imap_email = Column(String(255), default="")
@@ -335,6 +337,8 @@ class AutopilotConfig(Base):
             "headless": bool(self.headless) if self.headless is not None else True,
             "require_full_qa_confidence": bool(self.require_full_qa_confidence) if self.require_full_qa_confidence is not None else True,
             "ai_provider": self.ai_provider or "hadoku",
+            "qa_api_key_configured": bool(self.qa_api_key and self.qa_api_key.strip()),
+            "qa_model": self.qa_model or "",
             "blocked_companies": self._parse_json(self.blocked_companies_json, []),
             "imap_server": self.imap_server or "imap.gmail.com",
             "imap_email": self.imap_email or "",

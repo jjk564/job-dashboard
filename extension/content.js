@@ -1317,6 +1317,7 @@
         options,
         field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : 'text') : tag,
         required: isReq,
+        max_length: (el.maxLength && el.maxLength > 0 && el.maxLength < 100000) ? el.maxLength : null,
       });
     }
 
@@ -1505,6 +1506,16 @@
             setNativeValue(meta.el, valToSet, isAuto);
             if (isAuto) {
               await trySelectAutocompleteSuggestion(meta.el, valToSet);
+            }
+            if (item.confidence === 'ai_draft') {
+              try {
+                meta.el.dataset.jpAiDraft = 'true';
+                if (!meta.el.__jpAiDraftListener) {
+                  meta.el.__jpAiDraftListener = true;
+                  meta.el.addEventListener('input', () => { delete meta.el.dataset.jpAiDraft; }, { once: true });
+                }
+              } catch (_) {}
+              highlightAiDraft(meta.el, meta.label);
             }
             filledCount++;
           }
@@ -1987,6 +1998,7 @@
         options,
         field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : 'text') : tag,
         required: isReq,
+        max_length: (el.maxLength && el.maxLength > 0 && el.maxLength < 100000) ? el.maxLength : null,
       });
     }
 

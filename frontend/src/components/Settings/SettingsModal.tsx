@@ -16,6 +16,7 @@ import {
   ExternalLink 
 } from 'lucide-react';
 import { DiscoveredJob } from '../../types';
+import { api } from '../../api/client';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Tab 1: AI & Search API settings
   const [aiProvider, setAiProvider] = useState<string>('template');
   const [apiKey, setApiKey] = useState<string>('');
+  const [backendKeyConfigured, setBackendKeyConfigured] = useState<boolean>(false);
   const [adzunaAppId, setAdzunaAppId] = useState<string>('');
   const [adzunaAppKey, setAdzunaAppKey] = useState<string>('');
   const [savedBanner, setSavedBanner] = useState(false);
@@ -60,6 +62,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAdzunaAppId(savedAdzunaId);
     setAdzunaAppKey(savedAdzunaKey);
 
+    // Sync backend persisted Q&A provider/key status
+    api.getAutopilotConfig()
+      .then((cfg) => {
+        setBackendKeyConfigured(Boolean(cfg.qa_api_key_configured));
+        if (cfg.ai_provider && cfg.ai_provider !== 'hadoku') {
+          setAiProvider(cfg.ai_provider);
+        }
+      })
+      .catch(() => {
+        // Non-fatal if backend offline
+      });
+
     // Hidden jobs & blocked companies
     loadHiddenData();
   }, [isOpen, initialTab]);
@@ -80,13 +94,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   // AI & Search Settings Save
-  const handleSaveAISettings = (e: React.FormEvent) => {
+  const handleSaveAISettings = async (e: React.FormEvent) => {
     e.preventDefault();
     localStorage.setItem('job_pulse_ai_provider', aiProvider);
     localStorage.setItem('job_pulse_api_key', apiKey);
     localStorage.setItem('job_pulse_adzuna_app_id', adzunaAppId);
     localStorage.setItem('job_pulse_adzuna_app_key', adzunaAppKey);
     notifyStorageUpdate();
+
+    // Persist AI provider + API key to backend SQLite so Chrome Extension Q&A uses it too
+    try {
+      const updates: { ai_provider: string; qa_api_key?: string } = {
+        ai_provider: aiProvider,
+      };
+      if (aiProvider === 'template' || aiProvider === 'ollama') {
+        updates.qa_api_key = '';
+      } else if (apiKey.trim()) {
+        updates.qa_api_key = apiKey.trim();
+      }
+      const updated = await api.updateAutopilotConfig(updates);
+      setBackendKeyConfigured(Boolean(updated.qa_api_key_configured));
+    } catch (err) {
+      console.warn('Could not sync AI settings to backend:', err);
+    }
+
     setSavedBanner(true);
     setTimeout(() => {
       setSavedBanner(false);
@@ -232,19 +263,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <form onSubmit={handleSaveAISettings} className="flex-1 overflow-y-auto p-6 space-y-5">
             {/* AI Engine Selection */}
             <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                Document Tailoring & AI Engine
-              </label>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Q&A Generator &amp; AI Engine
+                </label>
+                <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  aiProvider === 'ollama' || ((aiProvider === 'gemini' || aiProvider === 'openai' || aiProvider === 'anthropic') && (apiKey.trim() || backendKeyConfigured))
+                    ? 'bg-purple-950/60 text-purple-300 border-purple-500/40'
+                    : 'bg-emerald-950/50 text-emerald-300 border-emerald-500/30'
+                }`}>
+                  {aiProvider === 'ollama'
+                    ? 'Active: Local Ollama LLM'
+                    : (aiProvider === 'gemini' || aiProvider === 'openai' || aiProvider === 'anthropic') && (apiKey.trim() || backendKeyConfigured)
+                      ? `Active: ${aiProvider.charAt(0).toUpperCase() + aiProvider.slice(1)} LLM (Synced)`
+                      : 'Active: Smart Offline Resume Retriever'}
+                </span>
+              </div>
               <p className="text-xs text-slate-400">
-                Choose how cover letters and targeted resume bullets are generated:
+                Powers Autopilot &amp; Chrome Extension screening answers, cover letters, and targeted bullets:
               </p>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 {[
-                  { id: 'template', label: 'Offline Templates', desc: '100% Local, instant, no key required' },
+                  { id: 'template', label: 'Smart Offline Retriever', desc: '100% Local, resume-grounded, no key required' },
                   { id: 'ollama', label: 'Local Ollama', desc: 'Runs via localhost:11434 (Llama 3)' },
-                  { id: 'gemini', label: 'Google Gemini', desc: 'Gemini 1.5 Flash via API key' },
-                  { id: 'openai', label: 'OpenAI GPT-4o', desc: 'OpenAI API key' },
+                  { id: 'gemini', label: 'Google Gemini', desc: 'Gemini 2.0 Flash via API key' },
+                  { id: 'openai', label: 'OpenAI GPT-4o', desc: 'GPT-4o-mini via API key' },
+                  { id: 'anthropic', label: 'Anthropic Claude', desc: 'Claude 3.5 Haiku via API key' },
                 ].map((p) => (
                   <button
                     type="button"
@@ -264,21 +309,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             {/* API Key */}
-            {(aiProvider === 'gemini' || aiProvider === 'openai') && (
+            {(aiProvider === 'gemini' || aiProvider === 'openai' || aiProvider === 'anthropic') && (
               <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                <label className="text-xs font-semibold text-slate-300 flex items-center space-x-1">
-                  <Key className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>API Key ({aiProvider === 'gemini' ? 'Google Gemini' : 'OpenAI'}):</span>
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center space-x-1">
+                    <Key className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>API Key ({aiProvider === 'gemini' ? 'Google Gemini' : aiProvider === 'anthropic' ? 'Anthropic' : 'OpenAI'}):</span>
+                  </label>
+                  {backendKeyConfigured && !apiKey.trim() && (
+                    <span className="text-[10px] text-emerald-400 font-semibold">Saved in local backend DB</span>
+                  )}
+                </div>
                 <input
                   type="password"
-                  placeholder="sk-..."
+                  placeholder={backendKeyConfigured ? '•••••••• (saved in local backend DB — paste to replace)' : 'sk-... / AIza...'}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Stored securely in your local browser storage and never transmitted to third parties.
+                  Synced to your local SQLite backend (<code className="text-slate-400">jobs.db</code>) so the Chrome Extension Q&amp;A generator can use it automatically.
                 </p>
               </div>
             )}

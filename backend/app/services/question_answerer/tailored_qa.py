@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from .packet_exporter import BASE_DIR
 from .profile_helpers import _extract_current_company, _match_option
@@ -76,6 +76,7 @@ def generate_comprehensive_qa_bundle(
                 all_questions.append(kq)
 
     bundle: List[Dict[str, Any]] = []
+    used_projects: Set[str] = set()
     for q_text in all_questions:
         is_std = q_text.strip().lower() in standard_set
         ans_item = answer_single_question(
@@ -86,6 +87,18 @@ def generate_comprehensive_qa_bundle(
             app_kit=app_kit,
             required=is_std,
         )
+        if ans_item.get("confidence") == "needs_generation":
+            ans_item = generate_tailored_answer_for_question(
+                question_text=q_text,
+                job_data=job_data,
+                profile_data=profile_data,
+                candidate_skills=candidate_skills,
+                field_type="textarea",
+                required=is_std,
+                exclude_projects=used_projects,
+            )
+            if ans_item.get("matched_project"):
+                used_projects.add(ans_item["matched_project"])
         bundle.append(ans_item)
 
     return bundle
@@ -121,14 +134,90 @@ _STOPWORDS = {
     "all", "more", "most", "some", "such", "than", "then", "also", "other", "make",
     "like", "time", "briefly", "detail", "details", "include", "including", "answer",
     "question", "provide", "list", "does", "did", "can", "will", "not", "yes", "but",
+    "whether", "professionally", "through", "coursework", "personal", "projects",
+    "building", "built", "worked", "applications", "application", "platform", "platforms",
 }
+
+# Canonical tech & platform entities: (Display Name, question_regexes, resume_match_terms)
+_TECH_ENTITIES: List[Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = [
+    ("Android", (r"\bandroid\b", r"\bkotlin\b", r"\bjetpack\s+compose\b", r"\bcamerax\b"), ("android", "kotlin", "jetpack compose", "camerax", "ml kit")),
+    ("iOS", (r"\bios\b", r"\bswift\b", r"\bswiftui\b", r"\bobjective-c\b", r"\bxcode\b"), ("ios", "swift", "swiftui", "objective-c", "xcode")),
+    ("Flutter", (r"\bflutter\b", r"\bdart\b"), ("flutter", "dart")),
+    ("React Native", (r"\breact\s+native\b",), ("react native",)),
+    ("Python", (r"\bpython\b",), ("python",)),
+    ("TypeScript", (r"\btypescript\b",), ("typescript",)),
+    ("JavaScript", (r"\bjavascript\b", r"\bjs\b"), ("javascript",)),
+    ("React", (r"\breact(?:\.js|js)?\b",), ("react",)),
+    ("FastAPI", (r"\bfastapi\b",), ("fastapi",)),
+    ("Node.js", (r"\bnode(?:\.js|js)\b",), ("node.js", "nodejs", "node")),
+    ("Next.js", (r"\bnext(?:\.js|js)\b",), ("next.js", "nextjs")),
+    ("Django", (r"\bdjango\b",), ("django",)),
+    ("Flask", (r"\bflask\b",), ("flask",)),
+    ("Java", (r"\bjava\b",), ("java",)),
+    ("C# / .NET", (r"\bc#\b", r"\bcsharp\b", r"\.net\b", r"\bdotnet\b"), ("c#", ".net", "dotnet")),
+    ("Go", (r"\bgolang\b", r"\bgo\s+(?:language|programming|backend|services)\b"), ("golang",)),
+    ("Rust", (r"\brust\b",), ("rust",)),
+    ("C++", (r"\bc\+\+\b",), ("c++",)),
+    ("SQL", (r"\bsql\b", r"\bsqlite\b", r"\bpostgres(?:ql)?\b", r"\bmysql\b"), ("sql", "sqlite", "postgresql", "postgres", "supabase")),
+    ("GraphQL", (r"\bgraphql\b",), ("graphql",)),
+    ("REST APIs", (r"\brest\s*apis?\b", r"\bapis?\b"), ("rest", "fastapi", "api")),
+    ("Chrome Extensions", (r"\bchrome\s+extension\b", r"\bbrowser\s+extension\b", r"\bmanifest\s*v3\b"), ("chrome", "extension", "manifest v3")),
+    ("Playwright", (r"\bplaywright\b", r"\bautomated\s+testing\b", r"\be2e\s+testing\b"), ("playwright", "pytest")),
+    ("Three.js / WebGL", (r"\bthree\.?js\b", r"\bwebgl\b", r"\b3d\b"), ("three.js", "webgl", "3d")),
+    ("Pandas / Quantitative Data", (r"\bpandas\b", r"\bnumpy\b", r"\bquant(?:itative)?\b", r"\btrading\b", r"\bfinance\b"), ("pandas", "alpaca", "yfinance", "trading", "ema")),
+    ("Cybersecurity / Log Analysis", (r"\bcybersecurity\b", r"\bsecurity\b", r"\bsiem\b", r"\bthreat\b", r"\blog\s+analy", r"\bincident\s+response\b"), ("cybersecurity", "threat", "auth.log", "security", "folium")),
+    ("Docker", (r"\bdocker\b", r"\bcontainer(?:s|ization)?\b"), ("docker",)),
+    ("Kubernetes", (r"\bkubernetes\b", r"\bk8s\b"), ("kubernetes", "k8s")),
+    ("AWS", (r"\baws\b", r"\bamazon\s+web\s+services\b"), ("aws",)),
+    ("Azure", (r"\bazure\b",), ("azure",)),
+    ("GCP", (r"\bgcp\b", r"\bgoogle\s+cloud\b"), ("gcp", "google cloud")),
+    ("Linux", (r"\blinux\b", r"\bunix\b", r"\bbash\b"), ("linux", "bash")),
+    ("AI / LLMs", (r"\bllms?\b", r"\bgenerative\s+ai\b", r"\bgenai\b", r"\bagentic\b", r"\bprompt\s+engineering\b", r"\brag\b", r"\bopenai\b", r"\bgemini\b"), ("ai", "llm", "ml kit", "token")),
+    ("Machine Learning", (r"\bmachine\s+learning\b", r"\bpytorch\b", r"\btensorflow\b", r"\bml\s+kit\b"), ("ml kit", "machine learning", "pytorch", "tensorflow")),
+    ("Dynamics 365 / Power Automate", (r"\bdynamics\s*365\b", r"\bpower\s+automate\b", r"\bsharepoint\b", r"\bcrm\b"), ("dynamics 365", "power automate", "sharepoint", "crm")),
+    ("IT / Endpoint / Networking", (r"\bactive\s+directory\b", r"\bmicrosoft\s*365\b", r"\bm365\b", r"\bvpn\b", r"\bhelp\s*desk\b", r"\bnetworking\b", r"\bhardware\b"), ("active directory", "microsoft 365", "vpn", "hardware", "diagnostics", "geek squad")),
+]
+
+# Domain synonym clusters used to boost project/role relevance scoring
+_DOMAIN_BOOSTS: List[Tuple[Tuple[str, ...], Tuple[str, ...], int]] = [
+    (("android", "mobile", "kotlin", "jetpack", "camerax", "ml kit", "barcode", "phone app", "smartphone", "ios"), ("android", "kotlin", "jetpack compose", "camerax", "snoozeshield"), 10),
+    (("chrome", "extension", "browser", "scraping", "playwright", "autofill", "ats", "job"), ("jobpulse", "chrome", "playwright", "mv3", "extension"), 8),
+    (("3d", "webgl", "three.js", "telemetry", "psutil", "kernel", "os", "token", "monitoring", "observability"), ("nexus", "three.js", "webgl", "psutil", "telemetry"), 8),
+    (("trading", "quant", "quantitative", "finance", "financial", "stock", "options", "alpaca", "pandas", "algorithmic", "market", "math"), ("trading", "alpaca", "pandas", "ema", "rsi", "yfinance"), 8),
+    (("security", "cyber", "cybersecurity", "threat", "log", "logs", "siem", "brute", "intrusion", "attack", "soc", "incident"), ("threat", "auth.log", "folium", "cybersecurity", "brute-force"), 8),
+    (("desktop", "habit", "gui", "tkinter", "customtkinter", "flet", "supabase", "pyinstaller", "executable"), ("tabit", "customtkinter", "flet", "supabase", "pyinstaller"), 8),
+    (("hardware", "diagnostics", "repair", "crm", "dynamics", "power automate", "sharepoint", "sla", "ticket", "operations"), ("hyperice", "dynamics 365", "power automate", "hardware"), 8),
+    (("it", "support", "helpdesk", "endpoint", "vpn", "wifi", "wi-fi", "active directory", "microsoft 365", "customer", "field"), ("geek squad", "best buy", "endpoint", "microsoft 365", "vpn"), 8),
+]
+
+
+def _truncate_cleanly(text: str, max_length: Optional[int]) -> str:
+    """Trims text to <= max_length at a clean sentence or word boundary."""
+    clean = (text or "").strip()
+    if not max_length or max_length <= 0 or len(clean) <= max_length:
+        return clean
+
+    # Try trimming at the last sentence boundary that fits
+    window = clean[:max_length]
+    last_sent = max(window.rfind(". "), window.rfind("! "), window.rfind("? "))
+    if last_sent >= int(max_length * 0.45):
+        return window[: last_sent + 1].strip()
+    if window.endswith((".", "!", "?")):
+        return window.strip()
+
+    # Fallback: trim at last word boundary and end with a period
+    cutoff = max(1, max_length - 1)
+    word_cut = clean[:cutoff].rsplit(" ", 1)[0].rstrip(",;:-— ")
+    if word_cut:
+        return word_cut + "."
+    return clean[:max_length].strip()
 
 
 def _extract_resume_evidence(
     profile_data: Dict[str, Any],
     candidate_skills: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
-    """Parses master_resume_text into structured projects, roles, skills, and education."""
+    """Parses master_resume_text into structured projects, roles, skills, bullets, and tech tags."""
     resume = (profile_data.get("master_resume_text") or "").strip()
     summary = (profile_data.get("summary") or "").strip()
     title = (profile_data.get("title") or "Software Engineer").strip()
@@ -144,8 +233,8 @@ def _extract_resume_evidence(
             elif isinstance(s, str) and s.strip():
                 skill_names.append(s.strip())
 
-    projects: List[Dict[str, str]] = []
-    roles: List[Dict[str, str]] = []
+    projects: List[Dict[str, Any]] = []
+    roles: List[Dict[str, Any]] = []
     education_lines: List[str] = []
     cert_lines: List[str] = []
 
@@ -153,16 +242,32 @@ def _extract_resume_evidence(
         section = ""
         cur_item: Optional[Dict[str, Any]] = None
 
+        def _parse_tech_tags(header: str) -> List[str]:
+            tags: List[str] = []
+            for m in re.findall(r"\(([^)]+)\)", header):
+                for part in re.split(r"[,/|]", m):
+                    t = part.strip()
+                    if t and len(t) <= 40 and not re.search(r"\b20\d\d\b", t):
+                        tags.append(t)
+            return tags
+
         def _flush():
             nonlocal cur_item
             if not cur_item:
                 return
-            body = " ".join(cur_item["lines"]).strip()
+            bullets = [ln.strip() for ln in cur_item["lines"] if ln.strip()]
+            body = " ".join(bullets).strip()
+            raw_title = cur_item["title"]
+            short_name = raw_title.split("—")[0].split("–")[0].split("(")[0].split("|")[0].strip()
+            tech_tags = _parse_tech_tags(raw_title)
             entry = {
-                "title": cur_item["title"],
+                "title": raw_title,
+                "short_name": short_name or raw_title,
+                "tech_tags": tech_tags,
+                "bullets": bullets,
                 "body": body,
-                "first_sentence": (cur_item["lines"][0] if cur_item["lines"] else "").strip(),
-                "search_text": f"{cur_item['title']} {body}".lower(),
+                "first_sentence": (bullets[0] if bullets else "").strip(),
+                "search_text": f"{raw_title} {body}".lower(),
             }
             if cur_item["kind"] == "project":
                 projects.append(entry)
@@ -197,16 +302,14 @@ def _extract_resume_evidence(
                         if t and t not in skill_names:
                             skill_names.append(t)
             elif section == "projects":
-                # Project header lines usually contain em-dash or parenthesized stack and are shorter than bullets
-                if ("—" in ln or " – " in ln or ("(" in ln and ")" in ln and len(ln) < 150)) and not ln.endswith("."):
+                if ("—" in ln or " – " in ln or ("(" in ln and ")" in ln and len(ln) < 160)) and not ln.endswith("."):
                     _flush()
                     cur_item = {"kind": "project", "title": ln, "lines": []}
                 elif cur_item:
                     cur_item["lines"].append(ln)
             elif section == "experience":
-                if "|" in ln and len(ln) < 110 and not ln.endswith("."):
+                if "|" in ln and len(ln) < 120 and not ln.endswith("."):
                     if cur_item and not cur_item["lines"]:
-                        # Second header line (Role | Dates)
                         cur_item["title"] = f"{cur_item['title']} ({ln})"
                     else:
                         _flush()
@@ -233,9 +336,166 @@ def _extract_resume_evidence(
     }
 
 
-def _tokenize_meaningful(text: str) -> set:
+def _tokenize_meaningful(text: str) -> Set[str]:
     words = re.findall(r"[a-z0-9+#./-]+", (text or "").lower())
     return {w for w in words if len(w) >= 2 and w not in _STOPWORDS}
+
+
+def _analyze_question_entities(q_low: str, ev: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Extracts explicit tech/platform entities mentioned in the question, splits them into
+    `present` (evidenced in the candidate's resume) vs `missing` (not yet in the resume),
+    and identifies sub-question intents.
+    """
+    corpus = ev.get("corpus_lower") or ""
+    present: List[str] = []
+    missing: List[str] = []
+    present_terms: List[str] = []
+
+    for display_name, q_pats, resume_terms in _TECH_ENTITIES:
+        if any(re.search(pat, q_low) for pat in q_pats):
+            matched_term = next(
+                (t for t in resume_terms if re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", corpus)),
+                None,
+            )
+            if matched_term:
+                present.append(display_name)
+                present_terms.extend(resume_terms)
+            else:
+                missing.append(display_name)
+
+    return {
+        "present": present,
+        "missing": missing,
+        "present_terms": list(dict.fromkeys(present_terms)),
+        "asks_which_platform": any(k in q_low for k in ("which platform", "what platform", "android and/or ios", "ios and/or android", "android or ios", "ios or android")),
+        "asks_what_built": any(k in q_low for k in ("what did you build", "what have you built", "have you built", "describe a project", "tell us about your experience building", "project or system")),
+        "asks_motivation": any(k in q_low for k in ("why do you want", "why are you interested", "what excites you", "why this role", "what draws you", "passionate about", "passion for")),
+    }
+
+
+def _score_evidence_items(
+    items: List[Dict[str, Any]],
+    q_low: str,
+    q_tokens: Set[str],
+    job_tokens: Set[str],
+    entity_info: Dict[str, Any],
+    exclude_names: Optional[Set[str]] = None,
+) -> List[Tuple[int, Dict[str, Any]]]:
+    """Ranks projects or roles by entity match, domain synonyms, token overlap, and batch diversity."""
+    scored: List[Tuple[int, Dict[str, Any]]] = []
+    excl = {n.lower() for n in (exclude_names or set())}
+    present_terms = entity_info.get("present_terms") or []
+
+    for item in items:
+        stext = item.get("search_text") or ""
+        itoks = _tokenize_meaningful(stext)
+        score = len(itoks & q_tokens) * 3 + len(itoks & job_tokens)
+
+        # Direct match on entities explicitly asked about in the question
+        for term in present_terms:
+            if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", stext):
+                score += 6
+
+        # Domain synonym boosts
+        for q_kws, item_kws, boost in _DOMAIN_BOOSTS:
+            if any(re.search(r"(?<![a-z0-9])" + re.escape(qk) + r"(?![a-z0-9])", q_low) for qk in q_kws):
+                if any(ik in stext for ik in item_kws):
+                    score += boost
+
+        # Batch diversity: gently deprioritize already-cited projects when other relevant ones exist
+        sname = (item.get("short_name") or "").lower()
+        if sname and sname in excl:
+            score -= 8
+
+        scored.append((score, item))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def _format_bullet_prose(bullet: str) -> str:
+    """Converts a resume bullet into clean first-person prose."""
+    b = (bullet or "").strip().rstrip(".")
+    if not b:
+        return ""
+    # If bullet starts with a past-tense or action verb, prefix "I "
+    if not re.match(r"^(?:i|my|we|this|the|built|designed|engineered|architected|developed|created|implemented|automated|parsed|enriched|managed|diagnosed|resolved|supported)\b", b.lower()):
+        return b + "."
+    if b.lower().startswith(("i ", "my ", "we ", "this ", "the ")):
+        return b + "."
+    return f"I {b[0].lower() + b[1:]}."
+
+
+def _compose_project_answer(
+    top_proj: Dict[str, Any],
+    entity_info: Dict[str, Any],
+    company: str,
+    job_title: str,
+    second_proj: Optional[Dict[str, Any]] = None,
+    include_closing: bool = True,
+) -> str:
+    """Composes a specific, natural 3–4 sentence first-person answer grounded in the matched project's real bullets."""
+    present = entity_info.get("present") or []
+    missing = entity_info.get("missing") or []
+    asks_platform = entity_info.get("asks_which_platform", False)
+
+    pname = top_proj.get("short_name") or "my project"
+    tech_tags = top_proj.get("tech_tags") or []
+    stack_str = ", ".join(tech_tags[:6])
+    bullets = top_proj.get("bullets") or []
+
+    sentences: List[str] = []
+
+    # 1. Direct opener answering platform/tech presence + honest gaps
+    if present and missing:
+        pres_str = " and ".join(present[:3])
+        miss_str = " or ".join(missing[:2])
+        if asks_platform:
+            sentences.append(
+                f"My hands-on experience is on {pres_str}—I haven't shipped a {miss_str} app yet, though I'm eager to pick it up."
+            )
+        else:
+            sentences.append(
+                f"My hands-on experience is with {pres_str} (I haven't used {miss_str} in production yet)."
+            )
+    elif present and asks_platform:
+        pres_str = " and ".join(present[:3])
+        sentences.append(f"I have hands-on experience building on {pres_str}.")
+
+    # 2. Core project description from real bullets
+    if bullets:
+        first_b = bullets[0].strip().rstrip(".")
+        lead_verb = first_b[0].lower() + first_b[1:] if first_b else "built an end-to-end application"
+        if stack_str:
+            sentences.append(f"Specifically, I built {pname} using {stack_str}, where I {lead_verb}.")
+        else:
+            sentences.append(f"Specifically, in {pname}, I {lead_verb}.")
+
+        # Add 1-2 additional distinct bullets for concrete depth
+        for extra_b in bullets[1:3]:
+            prose = _format_bullet_prose(extra_b)
+            if prose and prose not in sentences:
+                sentences.append(prose)
+    else:
+        if stack_str:
+            sentences.append(f"I built {pname} using {stack_str}.")
+        else:
+            sentences.append(f"I built {pname} as an end-to-end engineering project.")
+
+    # 3. Optional second project if only 1 bullet existed on the first
+    if len(bullets) <= 1 and second_proj and second_proj.get("first_sentence"):
+        p2_name = second_proj.get("short_name") or "another project"
+        p2_b = second_proj["first_sentence"].strip().rstrip(".")
+        sentences.append(f"I also built {p2_name}, where I {p2_b[0].lower() + p2_b[1:]}.")
+
+    # 4. Crisp role tie-in
+    if include_closing and company and company.lower() not in ("your team", "this company"):
+        sentences.append(
+            f"That end-to-end engineering experience maps directly to what I'd bring to the {job_title} role at {company}."
+        )
+
+    return " ".join(s.strip() for s in sentences if s.strip())
 
 
 def generate_tailored_answer_for_question(
@@ -246,6 +506,8 @@ def generate_tailored_answer_for_question(
     options: Optional[List[str]] = None,
     field_type: str = "text",
     required: bool = True,
+    max_length: Optional[int] = None,
+    exclude_projects: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     """
     Generates a tailored, resume-grounded answer for ANY custom/unanswered screening question
@@ -266,7 +528,7 @@ def generate_tailored_answer_for_question(
             "source": "skipped_sensitive",
         }
 
-    # 2. First check deterministic Q&A engine (if it already knows a high-confidence answer, use it!)
+    # 2. First check deterministic Q&A engine (if it already knows a high-confidence factual answer, use it!)
     base = answer_single_question(
         question_text=q_raw,
         job_data=job_data,
@@ -278,7 +540,7 @@ def generate_tailored_answer_for_question(
     )
     if (
         base.get("confidence") == "high"
-        and base.get("category") not in ("technical_open_ended", "custom")
+        and base.get("category") not in ("technical_open_ended", "custom", "motivation")
         and (base.get("answer") or not required)
     ):
         return {**base, "source": "rule_engine"}
@@ -317,30 +579,14 @@ def generate_tailored_answer_for_question(
             "source": "resume_synthesizer",
         }
 
-    # Check keyword overlap between question and candidate's actual resume/skills
+    # Analyze entities & skill overlap
     q_tokens = _tokenize_meaningful(q_raw)
+    entity_info = _analyze_question_entities(q_low, ev)
     matched_resume_skills = [
         sk for sk in ev["skills"]
         if sk and len(sk) >= 2 and re.search(r"(?<![a-z0-9])" + re.escape(sk.lower()) + r"(?![a-z0-9])", q_low)
     ]
-    # Domain synonym bridges
-    domain_matches = []
-    for kw in (
-        "ai", "llm", "llms", "agent", "agents", "agentic", "prompt", "automation", "automate",
-        "full-stack", "fullstack", "full stack", "backend", "frontend", "web", "api", "apis",
-        "rest", "python", "typescript", "javascript", "react", "fastapi", "sql", "sqlite",
-        "postgres", "postgresql", "playwright", "pytest", "testing", "qa", "debugging",
-        "diagnostics", "hardware", "networking", "vpn", "security", "cybersecurity",
-        "linux", "windows", "active directory", "microsoft 365", "dynamics", "sharepoint",
-        "power automate", "git", "github", "pandas", "numpy", "data", "math", "mathematics",
-        "quantitative", "chrome extension", "browser", "kotlin", "android", "ml", "machine learning",
-        "product", "software", "engineering", "agile", "scrum", "ci/cd", "telemetry", "monitoring",
-    ):
-        if re.search(r"(?<![a-z0-9])" + re.escape(kw) + r"(?![a-z0-9])", q_low):
-            if kw in corpus or kw in ("ai", "llm", "llms", "agent", "agents", "agentic", "prompt", "full-stack", "fullstack", "full stack", "backend", "frontend", "web", "apis", "testing", "qa", "debugging", "security", "data", "math", "product", "software", "engineering", "agile", "scrum", "ci/cd", "ml", "machine learning"):
-                domain_matches.append(kw)
-
-    has_resume_match = bool(matched_resume_skills or domain_matches)
+    has_resume_match = bool(matched_resume_skills or entity_info["present"])
 
     # 3. Multiple-Choice / Select / Radio / Combobox / Checkbox questions
     if options or ftype in ("select", "combobox", "radio", "checkbox"):
@@ -371,7 +617,6 @@ def generate_tailored_answer_for_question(
             elif has_resume_match or positive_willingness:
                 ans = _match_option(options, ["yes", "i agree", "true"]) or "Yes"
             else:
-                # Specific unfamiliar requirement -> honest "No"
                 ans = _match_option(options, ["no", "none", "not applicable"]) or "No"
             return {"question": q_raw, "answer": ans, "category": "screening", "confidence": "ai_draft", "source": "resume_synthesizer"}
 
@@ -388,7 +633,6 @@ def generate_tailored_answer_for_question(
                     best_opt = opt
             if best_opt and best_score >= 2:
                 return {"question": q_raw, "answer": best_opt, "category": "screening", "confidence": "ai_draft", "source": "resume_synthesizer"}
-            # Fallback to neutral / positive option if available
             fallback_opt = _match_option(options, ["other", "intermediate", "yes", "bachelor", "united states"])
             if fallback_opt:
                 return {"question": q_raw, "answer": fallback_opt, "category": "screening", "confidence": "ai_draft", "source": "resume_synthesizer"}
@@ -403,150 +647,158 @@ def generate_tailored_answer_for_question(
             return {"question": q_raw, "answer": "0", "category": "experience", "confidence": "ai_draft", "source": "resume_synthesizer"}
         return {"question": q_raw, "answer": "", "category": "custom", "confidence": "manual_needed", "source": "skipped_number"}
 
-    # 5. Open-ended textarea OR custom text screening question -> synthesize tailored answer from Justin's REAL resume!
-    scored_projects = []
+    # 5. Open-ended textarea OR custom text screening question -> Entity-Aware Resume Retrieval & Composition!
     job_tokens = _tokenize_meaningful(f"{job_title} {job_desc}")
-    for proj in ev["projects"]:
-        ptoks = _tokenize_meaningful(proj["search_text"])
-        score = len(ptoks & q_tokens) * 3 + len(ptoks & job_tokens)
-        scored_projects.append((score, proj))
-    scored_projects.sort(key=lambda x: x[0], reverse=True)
-    top_proj = scored_projects[0][1] if scored_projects else None
+    scored_projects = _score_evidence_items(ev["projects"], q_low, q_tokens, job_tokens, entity_info, exclude_projects)
+    scored_roles = _score_evidence_items(ev["roles"], q_low, q_tokens, job_tokens, entity_info)
+
+    top_proj_score, top_proj = scored_projects[0] if scored_projects else (0, None)
     second_proj = scored_projects[1][1] if len(scored_projects) > 1 else None
+    top_role_score, top_role = scored_roles[0] if scored_roles else (0, None)
 
-    scored_roles = []
-    for rl in ev["roles"]:
-        rtoks = _tokenize_meaningful(rl["search_text"])
-        score = len(rtoks & q_tokens) * 3 + len(rtoks & job_tokens)
-        scored_roles.append((score, rl))
-    scored_roles.sort(key=lambda x: x[0], reverse=True)
-    top_role = scored_roles[0][1] if scored_roles else None  # noqa: F841
+    matched_project_name = top_proj["short_name"] if top_proj else ""
+    is_short_input = (
+        (ftype != "textarea")
+        and len(q_raw) < 70
+        and not any(w in q_low for w in ("describe", "explain", "tell us", "why", "how have", "what excites", "what interests", "share", "which platform"))
+    )
 
-    # Helper to cleanly strip parenthesized stack from project title for prose
-    def _short_proj_name(proj_dict: Optional[Dict[str, str]]) -> str:
-        if not proj_dict:
-            return "my full-stack automation platform"
-        return proj_dict["title"].split("—")[0].split("(")[0].strip()
-
-    proj1_name = _short_proj_name(top_proj)
-    proj1_detail = ((top_proj or {}).get("first_sentence") or "architected a production-grade Python/FastAPI and React/TypeScript platform").rstrip(".")
-    proj2_name = _short_proj_name(second_proj)
-    proj2_detail = ((second_proj or {}).get("first_sentence") or "").rstrip(".")
-
-    is_short_input = (ftype != "textarea") and len(q_raw) < 70 and not any(w in q_low for w in ("describe", "explain", "tell us", "why", "how have", "what excites", "what interests", "share"))
-
-    # 5a. Scenario-Specific Engineering & AI-Product Prompts (evaluated BEFORE generic AI/software buckets!)
-
-    # Scenario 1: Low feature adoption / PM wants more features / Leadership wants mandates
+    # 5a. Behavioral / AI-Product Case-Study Scenarios
     if (
         any(k in q_low for k in ("adoption", "mandate", "mandates", "low usage", "aren't using", "not using"))
         and any(k in q_low for k in ("feature", "product", "leadership", "manager", "users", "genai", "ai"))
     ):
         ans = (
-            "I would push back on both shipping more features and issuing top-down mandates until we diagnose why 80% of users are staying away. "
-            "First, I'd pair usage telemetry (drop-off points, latency, error/fallback rates, and repeat usage) with quick 15-minute interviews across both the 20% power users and non-adopters to isolate the real friction—whether it's workflow disruption, output trust/accuracy, discoverability, or slow response times. "
-            "Adding features onto a workflow people don't trust only increases bloat, while mandates create shadow workarounds and resentment. "
-            "Instead, I'd align the PM and leadership around a focused 1–2 week experiment fixing the #1 friction point (for example, embedding the AI directly into users' existing workflow with transparent citations/undo controls) and measure whether organic repeat usage climbs before expanding scope."
+            "I would push back on both shipping more features and issuing top-down mandates until we diagnose why users are staying away. "
+            "First, I'd pair usage telemetry (drop-off points, latency, error/fallback rates, and repeat usage) with quick 15-minute interviews across both power users and non-adopters to isolate the real friction—whether it's workflow disruption, output trust/accuracy, discoverability, or slow response times. "
+            "Adding features onto a workflow people don't trust only increases bloat, while mandates create shadow workarounds. "
+            "Instead, I'd align the PM and leadership around a focused 1–2 week experiment fixing the #1 friction point and measure whether organic repeat usage climbs before expanding scope."
         )
-    # Scenario 2: Production bug + risky AI refactor + tight demo/deadline ("Ship it?")
+        matched_project_name = ""
     elif (
         any(k in q_low for k in ("production bug", "prod bug", "refactor", "ship it", "hotfix"))
         and any(k in q_low for k in ("demo", "hours", "deadline", "client", "refactor", "production", "ship"))
     ):
         ans = (
-            "No—I would not ship an unvetted 200-line AI-suggested refactor two hours before a critical client demo. "
-            "Large refactors under time pressure introduce unpredictable regressions across unrelated paths, and an AI agent optimizing for cleanliness often misses subtle production invariants. "
+            "No—I would not ship an unvetted large AI-suggested refactor right before a critical client demo. "
+            "Broad refactors under time pressure introduce unpredictable regressions across unrelated paths, and an AI agent optimizing for cleanliness often misses subtle production invariants. "
             "Instead, I'd reproduce the bug deterministically, isolate the smallest surgical fix (or a safe feature-flag/graceful fallback) that resolves the failure mode without expanding blast radius, verify it with a targeted regression test against the exact demo flow, and confirm clean rollback readiness. "
-            "Once the demo succeeds, I'd evaluate the 200-line refactor properly in a separate PR with thorough code review, edge-case tests, and staging verification."
+            "Once the demo succeeds, I'd evaluate the refactor properly in a separate PR with thorough code review and staging verification."
         )
-    # Scenario 3: Reviewing a large AI-generated PR that passes existing unit tests (logic drift / lazy patterns)
-    elif (
-        any(k in q_low for k in ("pull request", "reviewing this code", "code review", "logic drift", "lazy pattern", "passes all existing unit tests", "500-line"))
-    ):
+        matched_project_name = ""
+    elif any(k in q_low for k in ("pull request", "reviewing this code", "code review", "logic drift", "lazy pattern", "passes all existing unit tests", "500-line")):
         ans = (
-            "Passing existing unit tests is only a baseline—unit tests can miss new edge cases, or worse, an AI agent can satisfy them with brittle workarounds. "
-            "I review large AI PRs top-down: first checking the architectural diff and invariants (data contracts, state transitions, error boundaries, and security/auth checks) before reading line-by-line. "
-            "I specifically hunt for common AI failure modes: silent exception swallowing, overly broad try/except blocks, duplicated logic instead of reusing existing helpers, hallucinated defaults, N+1 queries, race conditions, and tests that mock away the real behavior. "
-            "Finally, I run targeted adversarial edge-case inputs locally (empty/malformed payloads, retries, concurrency), verify diffs don't silently alter unrelated contracts, and ask for the PR to be split into smaller, cohesive commits if it mixes refactoring with behavior changes."
+            "Passing existing unit tests is only a baseline—unit tests can miss new edge cases, or an AI agent can satisfy them with brittle workarounds. "
+            "I review large AI PRs top-down: first checking architectural invariants (data contracts, state transitions, error boundaries, and security/auth checks) before reading line-by-line. "
+            "I specifically hunt for silent exception swallowing, overly broad try/except blocks, duplicated logic, hallucinated defaults, N+1 queries, race conditions, and tests that mock away real behavior. "
+            "Finally, I run adversarial edge-case inputs locally and ask for the PR to be split into smaller, cohesive commits if it mixes refactoring with behavior changes."
         )
-    # Scenario 4: Fixing an AI agent's repeated mistakes / mental model / harness engineering
-    elif (
-        any(k in q_low for k in ("same mistake", "repeatedly making", "mental model", "future iterations", "agent's mental model", "prevent the agent"))
-    ):
+        matched_project_name = ""
+    elif any(k in q_low for k in ("same mistake", "repeatedly making", "mental model", "future iterations", "agent's mental model", "prevent the agent")):
         ans = (
             "When an AI agent repeats the same mistake, fixing the output manually only treats the symptom—you have to fix the context and feedback loop shaping the agent's decisions. "
-            "First, I inspect the trajectory to find the root cause: missing repo conventions, ambiguous specs, stale examples in context, or lack of deterministic verification. "
-            "Then I encode the invariant where the agent reliably reads it (persistent project rules like AGENTS.md, concise few-shot counter-examples showing the anti-pattern vs. preferred pattern, and structured schemas), and pair it with an automated guardrail—a linter rule, type check, or regression test—so the agent gets immediate, unambiguous failure feedback if it tries the bad pattern again. "
-            "Finally, I add that failure case to a lightweight eval suite so future prompt or model updates don't silently regress."
+            "First, I inspect the trajectory to find the root cause: missing repo conventions, ambiguous specs, stale examples, or lack of deterministic verification. "
+            "Then I encode the invariant where the agent reliably reads it (persistent project rules like AGENTS.md, concise counter-examples, and structured schemas), and pair it with an automated guardrail—a linter rule, type check, or regression test—so the agent gets immediate failure feedback if it tries the bad pattern again."
         )
-    # Scenario 5: Technically challenging project + creative solutions + engineering tradeoffs
-    elif (
-        any(k in q_low for k in ("challenging project", "technical challenge", "creative solution", "tradeoff", "trade-off", "tradeoffs", "most complex"))
-    ):
-        ans = (
-            f"One of my most technically challenging projects was building {proj1_name}, where I {proj1_detail[0].lower() + proj1_detail[1:] if proj1_detail else 'engineered an end-to-end full-stack platform'}. "
-            "A major technical hurdle in my JobPulse automation platform was reliably interacting with heterogeneous, dynamically hydrated web forms (nested Shadow DOM web components, cross-origin iframes, React controlled inputs, and async loading overlays) without triggering bot-detection or interfering with native browser security checks. "
-            "Rather than relying on brittle headless scrapers, I built a Manifest V3 Chrome Extension paired with a local FastAPI backend and deep Shadow DOM traversal, using native editing events and state-signature tracking so frameworks stayed in sync. "
-            "The key tradeoff was choosing a local-first architecture (127.0.0.1 loopback + SQLite WAL + human-in-the-loop review) over a cloud-hosted headless service: that traded away remote background execution, but delivered zero credential leakage, native browser compatibility, and deterministic 35-test Pytest/Playwright reliability."
-        )
-    # 5b. General AI / LLM / Agent / Automation / Product Engineering background prompts
-    elif any(k in q_low for k in ("ai", "llm", "agent", "prompt", "automation", "automate", "generative", "machine learning", "ml", "ai product")):
-        ans = (
-            f"I build end-to-end AI-assisted products and workflow automation using Python, FastAPI, React, TypeScript, and SQLite. "
-            f"Most recently, I created JobPulse—an autonomous job-search copilot and Manifest V3 Chrome Extension with multi-board scraping, "
-            f"ATS fit-scoring, prompt-injection/bot-trap detection, automated Playwright/Pytest verification, and tailored document generation—"
-            f"and Nexus Master OS, which includes an AI token-usage telemetry pipeline for local LLM logs alongside real-time host monitoring. "
-            f"At Hyperice, I also model IT workflow automation with Microsoft Dynamics 365 CRM and Power Automate, which gives me practical "
-            f"instincts for shipping reliable, user-facing AI tools for {company}'s {job_title} team."
-        )
-    # 5c. Debugging / Challenge / Difficult Problem / Failure / Architecture prompts
-    elif any(k in q_low for k in ("challenge", "challenging", "difficult", "problem", "bug", "debug", "failure", "mistake", "obstacle", "complex", "architected", "built")):
-        ans = (
-            f"One of the most complex technical challenges I solved was building {proj1_name}, where I {proj1_detail[0].lower() + proj1_detail[1:] if proj1_detail else 'engineered an end-to-end system'}. "
-            f"To keep the architecture reliable under real-world edge cases, I paired strict input/boundary validation with automated Pytest and Playwright integration tests "
-            f"so regressions were caught immediately before release. Breaking ambiguous failures down systematically—from root-cause diagnostics through clean, testable fixes—"
-            f"is the same engineering rigor I would bring to the {job_title} role at {company}."
-        )
-    # 5c. Collaboration / Stakeholder / Customer / Teamwork / Communication prompts
+        matched_project_name = ""
+
+    # 5b. Strong Entity / Platform / Project-Specific Match (e.g., Android/iOS -> SnoozeShield, Security -> Threat Log Analyzer, Quant -> Trading Bot, Chrome Ext -> JobPulse)
+    elif (entity_info["present"] or entity_info["asks_which_platform"] or top_proj_score >= 8) and top_proj and not entity_info["asks_motivation"]:
+        # If the question specifically asks about IT/CRM/hardware work where a professional role outscores projects
+        if top_role and top_role_score > top_proj_score + 4 and not entity_info["asks_which_platform"]:
+            r_bullets = top_role.get("bullets") or []
+            r_title = top_role.get("short_name") or "my current role"
+            prose = " ".join(_format_bullet_prose(b) for b in r_bullets[:2])
+            ans = f"In my work at {r_title}, {prose[0].lower() + prose[1:] if prose else 'I handled hands-on diagnostics and workflow automation'} This directly prepares me to contribute to the {job_title} role at {company}."
+            matched_project_name = r_title
+        else:
+            ans = _compose_project_answer(
+                top_proj=top_proj,
+                entity_info=entity_info,
+                company=company,
+                job_title=job_title,
+                second_proj=second_proj,
+            )
+
+    # 5c. Question asks ONLY about technologies/platforms NOT in the candidate's resume -> honest pivot!
+    elif entity_info["missing"] and not entity_info["present"] and not entity_info["asks_motivation"]:
+        miss_str = " and ".join(entity_info["missing"][:3])
+        if top_proj:
+            pname = top_proj["short_name"]
+            stack = ", ".join((top_proj.get("tech_tags") or [])[:4])
+            first_b = (top_proj.get("first_sentence") or "").rstrip(".")
+            ans = (
+                f"I haven't worked with {miss_str} in production yet, so I want to be upfront about that. "
+                f"My closest transferable experience is building {pname}"
+                + (f" ({stack})" if stack else "")
+                + (f", where I {first_b[0].lower() + first_b[1:]}. " if first_b else ". ")
+                + f"I ramp up quickly on new stacks by building end-to-end projects with automated tests, and I'd be excited to bring that same rigor to {miss_str} on {company}'s {job_title} team."
+            )
+        else:
+            ans = (
+                f"I haven't worked directly with {miss_str} in production yet, though I have strong full-stack foundations in Python, TypeScript, React, and SQL "
+                f"and ramp up quickly on new ecosystems through hands-on, test-driven projects."
+            )
+
+    # 5d. Motivation / "Why this role / Why this company?"
+    elif entity_info["asks_motivation"]:
+        if top_proj and top_proj.get("first_sentence"):
+            pname = top_proj["short_name"]
+            stack = ", ".join((top_proj.get("tech_tags") or [])[:4])
+            first_b = top_proj["first_sentence"].rstrip(".")
+            ans = (
+                f"I'm excited about the {job_title} role at {company} because it aligns directly with the full-stack and automation systems I enjoy building most. "
+                f"For example, in {pname}" + (f" ({stack})" if stack else "") + f", I {first_b[0].lower() + first_b[1:]}. "
+                f"Combining that end-to-end engineering background with my operational workflow experience at {ev['current_company'] or 'Hyperice'} and my Mathematics degree from UMass Lowell, "
+                f"I'm eager to contribute reliable, high-impact software to {company}'s team."
+            )
+        else:
+            skills_preview = ", ".join(ev["skills"][:5]) or "Python, TypeScript, React, FastAPI, and SQL"
+            ans = (
+                f"I'm drawn to {company}'s engineering focus and the opportunity to contribute to the {job_title} role using my hands-on experience in {skills_preview}. "
+                f"I enjoy owning systems end-to-end—from clean backend APIs and data models to intuitive interfaces and automated testing—and I'd love to bring that energy to {company}."
+            )
+
+    # 5e. Collaboration / Stakeholder / Customer / Teamwork / Communication prompts
     elif any(k in q_low for k in ("collaborat", "cross-functional", "stakeholder", "teamwork", "conflict", "communicate", "communication", "customer", "client", "mentor", "feedback")):
         ans = (
-            f"In my roles at Hyperice and Best Buy Geek Squad, I regularly bridged technical root-cause diagnostics with clear, empathetic communication for non-technical users and cross-functional teammates. "
-            f"At Hyperice, I partner across service and operations workflows using Dynamics 365 CRM, SharePoint, and Power Automate to improve ticket routing and SLA tracking, "
-            f"translating day-to-day user pain points into streamlined automated workflows. I value crisp written documentation, constructive code reviews, and aligning technical trade-offs directly to user outcomes."
+            "In my roles at Hyperice and Best Buy Geek Squad, I regularly bridged technical root-cause diagnostics with clear, empathetic communication for non-technical users and cross-functional teammates. "
+            "At Hyperice, I partner across service and operations workflows using Dynamics 365 CRM, SharePoint, and Power Automate to improve ticket routing and SLA tracking, "
+            "translating day-to-day user pain points into streamlined automated workflows. I value crisp written documentation, constructive code reviews, and aligning technical trade-offs directly to user outcomes."
         )
-    # 5d. Data / Quantitative / Math / Analytics / SQL / Financial / Actuarial-adjacent prompts
-    elif any(k in q_low for k in ("data", "analytic", "quant", "math", "statistic", "sql", "pipeline", "etl", "model", "metric", "report", "dashboard", "insurance", "risk", "healthcare")):
-        ans = (
-            f"With a BA in Mathematics from UMass Lowell and hands-on Python/SQL engineering experience, I love turning messy real-world data into dependable software and actionable insights. "
-            f"I built an Algorithmic Trading Bot in Python, Pandas, and SQLite executing quantitative momentum (EMA/RSI/RVOL) strategies with live telemetry, as well as a Threat Intelligence Log Analyzer "
-            f"that parses 86,000+ security log lines via regex and enriches them in SQLite with interactive visualizations. That blend of mathematical rigor and full-stack software delivery fits the analytical precision needed for {job_title} at {company}."
-        )
-    # 5e. Security / IT / Infrastructure / Systems / Reliability prompts
-    elif any(k in q_low for k in ("security", "cyber", "network", "infrastructure", "systems", "endpoint", "cloud", "devops", "reliab", "monitor", "observability")):
-        ans = (
-            f"I hold the Google Cybersecurity Professional Certificate and combine hands-on IT/endpoint security experience (Active Directory, Microsoft 365, VPNs, OS patching, and network diagnostics) "
-            f"with systems-level software engineering. In Nexus Master OS, I enforced a strict 127.0.0.1 loopback boundary with real-time psutil CPU/RAM/socket telemetry, and I built an Automated Threat Intelligence Log Analyzer "
-            f"processing 86,000+ auth.log lines to flag brute-force activity and enrich attacker IPs. Security-first design and observable, testable systems are central to how I build."
-        )
-    # 5f. Strengths / Weaknesses / Goals / Career / Growth / Leadership / Ownership prompts
+        matched_project_name = "Hyperice"
+
+    # 5f. Strengths / Weaknesses / Goals / Career / Growth / Ownership prompts
     elif any(k in q_low for k in ("strength", "weakness", "career goal", "5 years", "five years", "next step", "looking for in your next", "what are you looking for", "why should we hire", "unique", "stand out", "value")):
         ans = (
             f"My core strength is combining full-stack Python/TypeScript product engineering with a diagnostic, root-cause mindset honed through real-world hardware and IT systems work. "
             f"I take end-to-end ownership—from architecting FastAPI/SQLite backends and React interfaces to writing automated Playwright/Pytest suites—so features ship cleanly and stay maintainable. "
-            f"I'm excited to grow within {company}'s {job_title} team, contributing immediately to production AI and software workflows while deepening my impact on scalable product architecture."
+            f"I'm excited to grow within {company}'s {job_title} team, contributing immediately to production software while deepening my impact on scalable architecture."
         )
-    # 5g. Generic open-ended or custom short prompt -> ground directly in top matched resume project + skills
+        matched_project_name = ""
+
+    # 5g. General open-ended / technical challenge / project prompt -> compose directly from top-ranked project
     else:
-        matched_list = ", ".join(matched_resume_skills[:4] or [s for s in ev["skills"][:4]]) or "Python, TypeScript, React, FastAPI, and SQL"
         if is_short_input:
-            ans = f"{ev['title']} experienced in {matched_list} ({proj1_name}, {ev['education']})"
-        else:
-            extra_proj = f" I also built {proj2_name} ({proj2_detail[:150].rstrip('.')})." if (second_proj and proj2_detail) else ""
-            ans = (
-                f"Drawing on my background in {matched_list} and {ev['education']}, I approach this hands-on through production projects and real-world diagnostics. "
-                f"For example, in {proj1_name}, I {proj1_detail[0].lower() + proj1_detail[1:] if proj1_detail else 'built an end-to-end software solution'}.{extra_proj} "
-                f"Combined with my operational workflow automation experience at Hyperice, I'm ready to apply this same disciplined, user-focused engineering to the {job_title} role at {company}."
+            matched_list = ", ".join(matched_resume_skills[:4] or ev["skills"][:4]) or "Python, TypeScript, React, FastAPI, SQL"
+            pname = top_proj["short_name"] if top_proj else "full-stack systems"
+            ans = f"{ev['title']} experienced in {matched_list} ({pname}, {ev['education']})"
+        elif top_proj:
+            ans = _compose_project_answer(
+                top_proj=top_proj,
+                entity_info=entity_info,
+                company=company,
+                job_title=job_title,
+                second_proj=second_proj,
             )
+        else:
+            matched_list = ", ".join(matched_resume_skills[:4] or ev["skills"][:4]) or "Python, TypeScript, React, FastAPI, and SQL"
+            ans = (
+                f"Drawing on my background in {matched_list} and {ev['education']}, I approach engineering problems systematically—pairing clean architecture with automated testing and real-world diagnostics. "
+                f"I'm ready to bring this disciplined, user-focused approach to the {job_title} role at {company}."
+            )
+
+    ans = _truncate_cleanly(ans, max_length)
 
     return {
         "question": q_raw,
@@ -554,29 +806,44 @@ def generate_tailored_answer_for_question(
         "category": "ai_generated",
         "confidence": "ai_draft",
         "source": "resume_synthesizer",
+        "matched_project": matched_project_name,
     }
 
 
-async def generate_answers_for_unanswered_fields(
-    fields: List[Dict[str, Any]],
-    job_data: Dict[str, Any],
-    profile_data: Dict[str, Any],
-    candidate_skills: Optional[List[Any]] = None,
-    page_text: str = "",
-) -> List[Dict[str, Any]]:
+def _resolve_llm_credentials(ai_config: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str]:
     """
-    Batch-generates tailored, resume-grounded answers for unanswered screening questions.
-    Uses Gemini / OpenAI if an API key is configured in the environment, and seamlessly
-    falls back to the local Resume-Grounded Synthesizer so it works 100% reliably offline.
+    Resolves (provider, api_key, model) in priority order:
+    1. Persisted DB AutopilotConfig (`ai_config`)
+    2. Process environment variables
+    3. `backend/.env` file
+    Returns ("", "", "") if no live LLM provider is configured.
     """
-    if not fields:
-        return []
+    cfg = ai_config or {}
+    cfg_provider = (cfg.get("ai_provider") or "").strip().lower()
+    cfg_key = (cfg.get("qa_api_key") or "").strip()
+    cfg_model = (cfg.get("qa_model") or "").strip()
 
-    llm_answers: Dict[str, str] = {}
-    gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    # Also check backend/.env so adding a key doesn't require restarting the shell
-    if not (gemini_key or openai_key):
+    # Local Ollama needs no API key when explicitly selected
+    if cfg_provider == "ollama":
+        return ("ollama", "", cfg_model or os.environ.get("OLLAMA_MODEL") or "llama3.1")
+
+    if cfg_provider in ("gemini", "openai", "anthropic") and cfg_key:
+        default_models = {
+            "gemini": "gemini-2.0-flash",
+            "openai": "gpt-4o-mini",
+            "anthropic": "claude-3-5-haiku-latest",
+        }
+        return (cfg_provider, cfg_key, cfg_model or default_models[cfg_provider])
+
+    # Check environment variables
+    env_vals: Dict[str, str] = {
+        "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "",
+        "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY") or "",
+        "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY") or "",
+    }
+
+    # Check backend/.env so adding a key doesn't require restarting the shell
+    if not any(env_vals.values()):
         env_path = BASE_DIR / ".env"
         if env_path.exists():
             try:
@@ -587,85 +854,190 @@ async def generate_answers_for_unanswered_fields(
                     k, v = ln.split("=", 1)
                     k = k.strip()
                     v = v.strip().strip('"').strip("'")
-                    if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v and not gemini_key:
-                        gemini_key = v
-                    elif k == "OPENAI_API_KEY" and v and not openai_key:
-                        openai_key = v
+                    if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v and not env_vals["GEMINI_API_KEY"]:
+                        env_vals["GEMINI_API_KEY"] = v
+                    elif k == "OPENAI_API_KEY" and v and not env_vals["OPENAI_API_KEY"]:
+                        env_vals["OPENAI_API_KEY"] = v
+                    elif k == "ANTHROPIC_API_KEY" and v and not env_vals["ANTHROPIC_API_KEY"]:
+                        env_vals["ANTHROPIC_API_KEY"] = v
             except Exception:
                 pass
 
-    if gemini_key or openai_key:
-        resume_excerpt = (profile_data.get("master_resume_text") or profile_data.get("summary") or "")[:3500]
-        fields_spec = [
-            {
-                "id": f.get("id"),
-                "question": f.get("label"),
-                "field_type": f.get("field_type", "text"),
-                "options": f.get("options"),
-            }
-            for f in fields
-            if not any(p in (f.get("label") or "").lower() for p in _NEVER_FABRICATE_PATTERNS)
-        ]
-        if fields_spec:
-            prompt = (
-                "You are helping a real job applicant answer remaining screening questions on a job application.\n"
-                "Rules:\n"
-                "- Stay 100% truthful to the candidate's resume below. Never invent credentials, degrees, or employers.\n"
-                "- If `options` is provided, return ONE exact string copied verbatim from `options`.\n"
-                "- For open-ended textareas, write 3-4 crisp, natural, first-person sentences citing concrete projects/experience from the resume.\n"
-                "- For NDA / non-compete / restrictive covenant questions, answer No.\n"
-                "- Return ONLY a valid JSON object mapping each field `id` to its string answer.\n\n"
-                f"Target Role: {job_data.get('title')} at {job_data.get('company')}\n"
-                f"Job Description: {(job_data.get('description') or '')[:1500]}\n"
-                f"Candidate Resume:\n{resume_excerpt}\n\n"
-                f"Fields to answer:\n{json.dumps(fields_spec, ensure_ascii=False)}"
-            )
-            try:
-                async with httpx.AsyncClient(timeout=20.0) as client:
-                    raw_text = ""
-                    if gemini_key:
-                        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
-                        r = await client.post(
-                            url,
-                            json={
-                                "contents": [{"parts": [{"text": prompt}]}],
-                                "generationConfig": {"responseMimeType": "application/json"},
-                            },
-                        )
-                        if r.status_code == 200:
-                            raw_text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                    elif openai_key:
-                        r = await client.post(
-                            "https://api.openai.com/v1/chat/completions",
-                            headers={"Authorization": f"Bearer {openai_key}"},
-                            json={
-                                "model": "gpt-4o-mini",
-                                "response_format": {"type": "json_object"},
-                                "messages": [{"role": "user", "content": prompt}],
-                                "temperature": 0.4,
-                            },
-                        )
-                        if r.status_code == 200:
-                            raw_text = r.json()["choices"][0]["message"]["content"]
+    if env_vals["GEMINI_API_KEY"]:
+        return ("gemini", env_vals["GEMINI_API_KEY"], cfg_model or "gemini-2.0-flash")
+    if env_vals["OPENAI_API_KEY"]:
+        return ("openai", env_vals["OPENAI_API_KEY"], cfg_model or "gpt-4o-mini")
+    if env_vals["ANTHROPIC_API_KEY"]:
+        return ("anthropic", env_vals["ANTHROPIC_API_KEY"], cfg_model or "claude-3-5-haiku-latest")
 
-                    if raw_text:
-                        cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
-                        parsed = json.loads(cleaned_json)
-                        if isinstance(parsed, dict):
-                            for k, v in parsed.items():
-                                if isinstance(v, str) and v.strip():
-                                    llm_answers[str(k)] = v.strip()
-            except Exception as e:
-                logger.warning(f"LLM screening-answer generation failed, using local synthesizer: {e}")
+    return ("", "", "")
+
+
+async def _call_llm_for_answers(
+    fields_spec: List[Dict[str, Any]],
+    job_data: Dict[str, Any],
+    profile_data: Dict[str, Any],
+    ai_config: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, str], str]:
+    """
+    Calls the configured LLM provider (Gemini, OpenAI, Anthropic, or local Ollama)
+    to generate bespoke JSON answers grounded in the candidate's full resume.
+    Returns (answers_by_id, provider_name).
+    """
+    provider, api_key, model = _resolve_llm_credentials(ai_config)
+    if not provider or not fields_spec:
+        return ({}, "")
+
+    resume_excerpt = (profile_data.get("master_resume_text") or profile_data.get("summary") or "")[:4500]
+    prompt = (
+        "You are helping a real job applicant answer screening questions on a job application.\n"
+        "Strict Rules:\n"
+        "1. Stay 100% truthful to the candidate's resume below. Never invent employers, degrees, credentials, or experience.\n"
+        "2. Answer EVERY sub-part of multi-part questions directly (e.g., if asked 'Android and/or iOS? Which platform and what did you build?', explicitly state Android only, note no iOS yet, and cite the SnoozeShield Android project with its real stack).\n"
+        "3. Cite specific, concrete projects and roles from the resume that best match EACH individual question. Never repeat the same project or boilerplate phrasing across multiple questions.\n"
+        "4. If `options` is provided, return ONE exact string copied verbatim from `options`.\n"
+        "5. If `max_length` is provided, strictly stay under `max_length` characters.\n"
+        "6. For open-ended textareas without a tight `max_length`, write 3–4 crisp, natural, first-person sentences.\n"
+        "7. For NDA / non-compete / restrictive covenant questions, answer No.\n"
+        "8. Return ONLY a valid JSON object mapping each field `id` to its string answer.\n\n"
+        f"Target Role: {job_data.get('title')} at {job_data.get('company')}\n"
+        f"Job Description: {(job_data.get('description') or '')[:1800]}\n"
+        f"Candidate Resume:\n{resume_excerpt}\n\n"
+        f"Fields to answer:\n{json.dumps(fields_spec, ensure_ascii=False)}"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            raw_text = ""
+            if provider == "gemini":
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                r = await client.post(
+                    url,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4},
+                    },
+                )
+                if r.status_code == 200:
+                    raw_text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    logger.warning(f"Gemini Q&A request failed ({r.status_code}): {r.text[:200]}")
+
+            elif provider == "openai":
+                r = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": model,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.4,
+                    },
+                )
+                if r.status_code == 200:
+                    raw_text = r.json()["choices"][0]["message"]["content"]
+                else:
+                    logger.warning(f"OpenAI Q&A request failed ({r.status_code}): {r.text[:200]}")
+
+            elif provider == "anthropic":
+                r = await client.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": api_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "max_tokens": 1500,
+                        "temperature": 0.4,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+                if r.status_code == 200:
+                    blocks = r.json().get("content") or []
+                    raw_text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                else:
+                    logger.warning(f"Anthropic Q&A request failed ({r.status_code}): {r.text[:200]}")
+
+            elif provider == "ollama":
+                ollama_url = os.environ.get("OLLAMA_URL") or "http://localhost:11434/api/chat"
+                r = await client.post(
+                    ollama_url,
+                    json={
+                        "model": model,
+                        "format": "json",
+                        "stream": False,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+                if r.status_code == 200:
+                    raw_text = (r.json().get("message") or {}).get("content", "")
+                else:
+                    logger.warning(f"Ollama Q&A request failed ({r.status_code}): {r.text[:200]}")
+
+            if raw_text:
+                cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
+                parsed = json.loads(cleaned_json)
+                if isinstance(parsed, dict):
+                    llm_answers = {
+                        str(k): v.strip()
+                        for k, v in parsed.items()
+                        if isinstance(v, str) and v.strip()
+                    }
+                    return (llm_answers, provider)
+    except Exception as e:
+        logger.warning(f"LLM ({provider}) screening-answer generation failed, using local synthesizer: {e}")
+
+    return ({}, "")
+
+
+async def generate_answers_for_unanswered_fields(
+    fields: List[Dict[str, Any]],
+    job_data: Dict[str, Any],
+    profile_data: Dict[str, Any],
+    candidate_skills: Optional[List[Any]] = None,
+    page_text: str = "",
+    ai_config: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Batch-generates tailored, resume-grounded answers for unanswered screening questions.
+    Uses Gemini / OpenAI / Anthropic / local Ollama if configured in DB Settings or .env,
+    and seamlessly falls back to the entity-aware offline Resume Synthesizer.
+    """
+    if not fields:
+        return []
+
+    fields_spec = [
+        {
+            "id": f.get("id"),
+            "question": f.get("label"),
+            "field_type": f.get("field_type", "text"),
+            "options": f.get("options"),
+            "max_length": f.get("max_length"),
+        }
+        for f in fields
+        if not any(p in (f.get("label") or "").lower() for p in _NEVER_FABRICATE_PATTERNS)
+    ]
+
+    llm_answers, llm_provider = await _call_llm_for_answers(
+        fields_spec=fields_spec,
+        job_data=job_data,
+        profile_data=profile_data,
+        ai_config=ai_config,
+    )
 
     out: List[Dict[str, Any]] = []
-    used_long_answers: set = set()
+    used_long_answers: Set[str] = set()
+    used_projects: Set[str] = set()
+
     for fld in fields:
         fid = str(fld.get("id") or "")
         lbl = fld.get("label") or ""
         opts = fld.get("options")
         ftype = fld.get("field_type") or "text"
         req = bool(fld.get("required", True))
+        max_len = fld.get("max_length")
 
         if fid in llm_answers and not any(p in lbl.lower() for p in _NEVER_FABRICATE_PATTERNS):
             ans_str = llm_answers[fid]
@@ -673,13 +1045,15 @@ async def generate_answers_for_unanswered_fields(
                 matched = _match_option(opts, [ans_str])
                 if matched:
                     ans_str = matched
+            else:
+                ans_str = _truncate_cleanly(ans_str, max_len)
             out.append({
                 "id": fid,
                 "label": lbl,
                 "answer": ans_str,
                 "confidence": "ai_draft",
                 "category": "ai_generated",
-                "source": "llm",
+                "source": f"llm:{llm_provider}",
             })
             continue
 
@@ -691,8 +1065,13 @@ async def generate_answers_for_unanswered_fields(
             options=opts,
             field_type=ftype,
             required=req,
+            max_length=max_len,
+            exclude_projects=used_projects,
         )
         ans_text = (gen.get("answer") or "").strip()
+        if gen.get("matched_project"):
+            used_projects.add(gen["matched_project"])
+
         # Never paste the exact same long paragraph into multiple distinct essay/textarea questions!
         if ftype == "textarea" and len(ans_text) > 90:
             norm_key = " ".join(ans_text.lower().split())[:160]

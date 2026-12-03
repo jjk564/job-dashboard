@@ -73,6 +73,10 @@ async def init_db():
             await conn.execute(text("ALTER TABLE autopilot_configs ADD COLUMN imap_email VARCHAR(255) DEFAULT ''"))
         if "imap_password" not in ac_cols:
             await conn.execute(text("ALTER TABLE autopilot_configs ADD COLUMN imap_password VARCHAR(255) DEFAULT ''"))
+        if "qa_api_key" not in ac_cols:
+            await conn.execute(text("ALTER TABLE autopilot_configs ADD COLUMN qa_api_key VARCHAR(255) DEFAULT ''"))
+        if "qa_model" not in ac_cols:
+            await conn.execute(text("ALTER TABLE autopilot_configs ADD COLUMN qa_model VARCHAR(120) DEFAULT ''"))
         # Migrate columns for profiles table if not present
         p_res = await conn.execute(text("PRAGMA table_info(profiles)"))
         p_cols = {row[1] for row in p_res.fetchall()}

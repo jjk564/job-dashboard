@@ -441,15 +441,20 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
         }
 
     if any(k in q for k in ("why do you want", "why are you interested", "what excites you", "why this role", f"why {company.lower()}", "what draws you", "passionate about", "passion for")):
-        why_ans = (
-            (app_kit or {}).get("why_hook")
-            or f"I am drawn to {company}'s technical mission and the opportunity to contribute to the {job_title} role using my hands-on experience in {skills_str}. {summary}".strip()
-        )
+        why_hook = (app_kit or {}).get("why_hook")
+        if why_hook:
+            return {
+                "question": q_raw,
+                "answer": why_hook,
+                "category": "motivation",
+                "confidence": "high",
+            }
+        # Route open-ended motivation questions to the question-aware generator instead of generic boilerplate
         return {
             "question": q_raw,
-            "answer": why_ans,
+            "answer": "",
             "category": "motivation",
-            "confidence": "high",
+            "confidence": "needs_generation",
         }
 
     if any(k in q for k in (
@@ -471,20 +476,16 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
             "confidence": "high",
         }
 
-    # 14. Technical Project / Experience Open-Ended Prompts (only for textareas or explicit prompt questions, NOT Yes/No radios)
+    # 14. Technical Project / Experience Open-Ended Prompts -> delegate to Question-Aware Generator
     if any(k in q for k in (
         "describe a project", "technical project", "relevant project", "project or system",
         "challenging problem", "technical challenge", "tell us about", "proud of", "have you built",
     )):
-        proj_ans = (
-            f"In my work as a {title}, I architected and delivered production systems leveraging {skills_str}—"
-            f"focusing on reliability, automated testing, and clean API design. {summary}".strip()
-        )
         return {
             "question": q_raw,
-            "answer": proj_ans,
+            "answer": "",
             "category": "technical_open_ended",
-            "confidence": "high",
+            "confidence": "needs_generation",
         }
 
     if "experience with" in q:
@@ -497,11 +498,12 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
             # Unknown skill Yes/No: don't guess!
             return {"question": q_raw, "answer": "", "category": "custom", "confidence": "manual_needed"}
         if ftype == "textarea":
-            proj_ans = (
-                f"In my work as a {title}, I have hands-on experience leveraging {skills_str} to design, test, "
-                f"and ship reliable production software. {summary}".strip()
-            )
-            return {"question": q_raw, "answer": proj_ans, "category": "technical_open_ended", "confidence": "medium"}
+            return {
+                "question": q_raw,
+                "answer": "",
+                "category": "technical_open_ended",
+                "confidence": "needs_generation",
+            }
 
     # 15. Specific Cultural / Ranking / Short Stints Custom Prompts
     if any(k in q for k in ("coffee", "wi-fi", "wifi")) and any(k in q for k in ("coworkers", "snacks", "being right")):

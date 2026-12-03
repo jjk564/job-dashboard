@@ -70,6 +70,7 @@ class AnswerFieldsItem(BaseModel):
     options: Optional[List[str]] = None
     field_type: str = "text"
     required: bool = False
+    max_length: Optional[int] = None
 
 
 class AnswerFieldsRequest(BaseModel):
@@ -843,11 +844,19 @@ async def answer_form_fields_batch(
 ):
     """
     Batch-answers discovered ATS form fields using the hardened Python Q&A engine
-    and scans live page text for Bot Traps. Powers the Native Chrome Extension.
+    and scans live page text for Bot Traps. Open-ended screening prompts are automatically
+    routed to the Question-Aware Generator as `ai_draft` (purple review border in extension).
     """
-    from ..services.autopilot import ensure_candidate_profile
+    from ..services.autopilot import ensure_candidate_profile, get_or_create_autopilot_config
 
     profile_dict, skills = await ensure_candidate_profile(db)
+    cfg = await get_or_create_autopilot_config(db)
+    ai_cfg = {
+        "ai_provider": cfg.ai_provider or "",
+        "qa_api_key": cfg.qa_api_key or "",
+        "qa_model": cfg.qa_model or "",
+    }
+
     job_obj: Optional[Job] = None
     if req.job_id:
         r = await db.execute(select(Job).where(Job.id == req.job_id))
@@ -862,8 +871,11 @@ async def answer_form_fields_batch(
         job_obj.updated_at = datetime.utcnow()
         await db.commit()
 
-    results = []
-    for fld in req.fields:
+    results: List[Dict[str, Any]] = []
+    open_ended_indices: List[int] = []
+    open_ended_payload: List[Dict[str, Any]] = []
+
+    for idx, fld in enumerate(req.fields):
         qa = answer_single_question(
             question_text=fld.label,
             job_data=job_dict,
@@ -873,13 +885,49 @@ async def answer_form_fields_batch(
             field_type=fld.field_type,
             required=fld.required,
         )
+        conf = qa.get("confidence", "manual_needed")
+        ftype_low = (fld.field_type or "text").lower().strip()
+        is_open_ended = (
+            conf == "needs_generation"
+            or (ftype_low == "textarea" and conf == "manual_needed" and len((fld.label or "").strip()) >= 8)
+        )
+        if is_open_ended:
+            open_ended_indices.append(idx)
+            open_ended_payload.append({
+                "id": fld.id,
+                "label": fld.label,
+                "options": fld.options,
+                "field_type": fld.field_type,
+                "required": fld.required,
+                "max_length": fld.max_length,
+            })
+
         results.append({
             "id": fld.id,
             "label": fld.label,
             "answer": qa.get("answer", ""),
-            "confidence": qa.get("confidence", "manual_needed"),
+            "confidence": conf,
             "category": qa.get("category", "custom"),
         })
+
+    if open_ended_payload:
+        generated = await generate_answers_for_unanswered_fields(
+            fields=open_ended_payload,
+            job_data=job_dict,
+            profile_data=profile_dict,
+            candidate_skills=skills,
+            page_text=req.page_text or "",
+            ai_config=ai_cfg,
+        )
+        for idx, gen_item in zip(open_ended_indices, generated):
+            results[idx] = {
+                "id": gen_item.get("id", results[idx]["id"]),
+                "label": gen_item.get("label", results[idx]["label"]),
+                "answer": gen_item.get("answer", ""),
+                "confidence": gen_item.get("confidence", "manual_needed"),
+                "category": gen_item.get("category", "ai_generated"),
+                "source": gen_item.get("source", "resume_synthesizer"),
+            }
 
     return {
         "answers": results,
@@ -896,9 +944,16 @@ async def generate_answers_for_remaining_fields(
     Generates tailored, resume-grounded draft answers for unanswered / custom screening questions
     (textareas, custom text inputs, Yes/No skill checks, proficiency/years dropdowns).
     """
-    from ..services.autopilot import ensure_candidate_profile
+    from ..services.autopilot import ensure_candidate_profile, get_or_create_autopilot_config
 
     profile_dict, skills = await ensure_candidate_profile(db)
+    cfg = await get_or_create_autopilot_config(db)
+    ai_cfg = {
+        "ai_provider": cfg.ai_provider or "",
+        "qa_api_key": cfg.qa_api_key or "",
+        "qa_model": cfg.qa_model or "",
+    }
+
     job_obj: Optional[Job] = None
     if req.job_id:
         r = await db.execute(select(Job).where(Job.id == req.job_id))
@@ -912,6 +967,7 @@ async def generate_answers_for_remaining_fields(
             "options": fld.options,
             "field_type": fld.field_type,
             "required": fld.required,
+            "max_length": fld.max_length,
         }
         for fld in req.fields
     ]
@@ -921,6 +977,7 @@ async def generate_answers_for_remaining_fields(
         profile_data=profile_dict,
         candidate_skills=skills,
         page_text=req.page_text or "",
+        ai_config=ai_cfg,
     )
     return {"answers": generated}
 

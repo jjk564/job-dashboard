@@ -1654,6 +1654,144 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
         assert answer_single_question("Field of Study", job, profile, ["Python"])["answer"] == "Mathematics"
 
 
+@pytest.mark.asyncio
+async def test_question_aware_qa_generator_and_ai_config():
+    """
+    Verifies the upgraded Question-Aware Q&A Generator:
+    1. Android/iOS prompt cites SnoozeShield (Android/Kotlin/Jetpack Compose/CameraX/ML Kit) & notes no iOS yet.
+    2. Never hijacks open-ended prompts with the old generic 'In my work as a Software Engineer, I architected...' boilerplate.
+    3. Batch diversity cites distinct resume projects for Mobile, Security, Quant/Data, and Chrome Extension prompts.
+    4. max_length trims cleanly at a sentence/word boundary.
+    5. AutopilotConfig persists ai_provider & qa_api_key without exposing the raw key, and LLM resolver reads it.
+    """
+    from app.services.question_answerer.tailored_qa import (
+        generate_answers_for_unanswered_fields,
+        _resolve_llm_credentials,
+    )
+
+    sample_resume = """
+TECHNICAL SKILLS
+Languages: Python, TypeScript, JavaScript, Kotlin, SQL
+Frameworks: FastAPI, React, Jetpack Compose, Playwright, Pandas
+
+TECHNICAL PROJECTS
+SnoozeShield — Cross-Platform Alarm & Barcode Verification System (Kotlin, Jetpack Compose, CameraX, Google ML Kit, Python, SQLite)
+- Built a native Android alarm app in Kotlin and Jetpack Compose that requires scanning a physical barcode via CameraX and Google ML Kit to dismiss alarms.
+- Engineered a companion Python and SQLite LAN desktop challenge hub syncing alarm state over the local network.
+
+JobPulse — Autonomous Job Search & ATS Auto-Fill Platform (FastAPI, React, TypeScript, SQLAlchemy, Playwright, Chrome Extension MV3)
+- Architected a Manifest V3 Chrome Extension and FastAPI backend that traverses Shadow DOM forms and cross-origin iframes to auto-fill ATS applications.
+- Built multi-board job scraping, ATS fit-scoring, bot-trap detection, and automated Pytest/Playwright verification suites.
+
+Algorithmic Trading Bot — Quantitative Momentum & Options Engine (Python, Pandas, Alpaca API, SQLite, yFinance)
+- Developed a Python and Pandas quantitative trading system executing EMA, RSI, and RVOL momentum strategies via the Alpaca API.
+- Logged live trade telemetry and backtest metrics into SQLite for risk analysis.
+
+Automated Threat Intelligence Log Analyzer (Python, SQLite, Folium, REST APIs)
+- Built a cybersecurity log ingestion pipeline parsing 86,000+ auth.log lines to detect SSH brute-force attacks.
+- Enriched attacker IPs via REST threat-intel APIs and plotted geographic attack heatmaps with Folium.
+"""
+
+    profile = {
+        "full_name": "Justin Kilpatrick",
+        "title": "Software Engineer",
+        "summary": "Full stack engineer specializing in Python, TypeScript, React, and robust distributed backend architectures.",
+        "master_resume_text": sample_resume,
+    }
+    job = {"title": "Mobile & Full-Stack Engineer", "company": "Acme Corp", "description": "Build Android, web, and automation systems."}
+    skills = ["Python", "TypeScript", "React", "Kotlin", "SQL"]
+
+    fields = [
+        {
+            "id": "f_mobile",
+            "label": "Tell us about your experience building Android and/or iOS applications, whether professionally, through coursework, or through personal projects. Which platform have you worked with, and what did you build?",
+            "field_type": "textarea",
+            "required": True,
+        },
+        {
+            "id": "f_security",
+            "label": "Describe your experience with cybersecurity, log analysis, or threat detection.",
+            "field_type": "textarea",
+            "required": True,
+        },
+        {
+            "id": "f_quant",
+            "label": "Tell us about a data or quantitative Python project you built using Pandas.",
+            "field_type": "textarea",
+            "required": True,
+        },
+        {
+            "id": "f_ext",
+            "label": "Describe a browser automation or Chrome extension project you have built.",
+            "field_type": "textarea",
+            "required": True,
+        },
+        {
+            "id": "f_short",
+            "label": "Tell us about your Android development experience.",
+            "field_type": "textarea",
+            "required": True,
+            "max_length": 220,
+        },
+    ]
+
+    # Run offline (no LLM key)
+    answers = await generate_answers_for_unanswered_fields(
+        fields=fields,
+        job_data=job,
+        profile_data=profile,
+        candidate_skills=skills,
+        ai_config={"ai_provider": "template", "qa_api_key": ""},
+    )
+    by_id = {a["id"]: a for a in answers}
+
+    # 1. Android/iOS prompt
+    mob = by_id["f_mobile"]
+    assert mob["confidence"] == "ai_draft"
+    assert "SnoozeShield" in mob["answer"]
+    assert "Android" in mob["answer"]
+    assert "iOS" in mob["answer"]
+    assert "Kotlin" in mob["answer"] or "Jetpack Compose" in mob["answer"]
+    assert "In my work as a Software Engineer, I architected" not in mob["answer"]
+
+    # 2. Multi-question project diversity
+    assert "Threat Intelligence Log Analyzer" in by_id["f_security"]["answer"]
+    assert "Algorithmic Trading Bot" in by_id["f_quant"]["answer"]
+    assert "JobPulse" in by_id["f_ext"]["answer"]
+
+    # 3. Distinct answers across all 4 questions
+    unique_texts = {by_id[k]["answer"] for k in ("f_mobile", "f_security", "f_quant", "f_ext")}
+    assert len(unique_texts) == 4
+
+    # 4. max_length enforcement
+    short_ans = by_id["f_short"]["answer"]
+    assert 0 < len(short_ans) <= 220
+    assert short_ans.endswith((".", "!", "?"))
+
+    # 5. LLM credential resolver & AutopilotConfig persistence
+    assert _resolve_llm_credentials({"ai_provider": "gemini", "qa_api_key": "AIzaTestKey"}) == ("gemini", "AIzaTestKey", "gemini-2.0-flash")
+    assert _resolve_llm_credentials({"ai_provider": "openai", "qa_api_key": "sk-test"}) == ("openai", "sk-test", "gpt-4o-mini")
+    assert _resolve_llm_credentials({"ai_provider": "anthropic", "qa_api_key": "sk-ant-test"}) == ("anthropic", "sk-ant-test", "claude-3-5-haiku-latest")
+    assert _resolve_llm_credentials({"ai_provider": "ollama", "qa_api_key": ""})[0] == "ollama"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        put_res = await client.put(
+            "/api/autopilot/config",
+            json={"ai_provider": "gemini", "qa_api_key": "AIzaSecret123", "qa_model": "gemini-2.0-flash"},
+        )
+        assert put_res.status_code == 200
+        cfg_data = put_res.json()
+        assert cfg_data["ai_provider"] == "gemini"
+        assert cfg_data["qa_api_key_configured"] is True
+        assert "AIzaSecret123" not in str(cfg_data)
+
+        # Reset back to offline template so we don't leave a fake key in test DB
+        reset_res = await client.put("/api/autopilot/config", json={"ai_provider": "template", "qa_api_key": ""})
+        assert reset_res.status_code == 200
+        assert reset_res.json()["qa_api_key_configured"] is False
+
+
+
 
 
 

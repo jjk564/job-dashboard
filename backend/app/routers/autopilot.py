@@ -65,7 +65,11 @@ async def update_autopilot_config(
     if "require_full_qa_confidence" in updates and updates["require_full_qa_confidence"] is not None:
         cfg.require_full_qa_confidence = bool(updates["require_full_qa_confidence"])
     if "ai_provider" in updates and updates["ai_provider"]:
-        cfg.ai_provider = updates["ai_provider"]
+        cfg.ai_provider = updates["ai_provider"].strip()
+    if "qa_api_key" in updates and updates["qa_api_key"] is not None:
+        cfg.qa_api_key = updates["qa_api_key"].strip()
+    if "qa_model" in updates and updates["qa_model"] is not None:
+        cfg.qa_model = updates["qa_model"].strip()
     if "blocked_companies" in updates and updates["blocked_companies"] is not None:
         cfg.blocked_companies_json = json.dumps([c.strip() for c in updates["blocked_companies"] if c and c.strip()])
     if "imap_server" in updates and updates["imap_server"] is not None:
