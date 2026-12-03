@@ -713,7 +713,7 @@
       return true;
     }
     const hintSig = `${el.getAttribute('placeholder') || ''} ${el.getAttribute('aria-label') || ''} ${el.id || ''} ${el.getAttribute('data-testid') || ''}`.toLowerCase();
-    if (/\b(job title,\s*keywords|keywords,\s*or\s*company|search\s+jobs|find\s+jobs|search\s+by\s+title|search\s+keyword|search\s+positions|city,\s*state,\s*or\s*(?:zip|remote))\b/.test(hintSig)) {
+    if (/\b(job title,\s*keywords|keywords,\s*or\s*company|find\s+your\s+perfect\s+job|search\s+jobs|find\s+jobs|search\s+by\s+title|search\s+keyword|search\s+positions|city,\s*state,\s*(?:zip\s*code|zipcode|or\s*(?:zip|zipcode|remote)))\b/.test(hintSig)) {
       return true;
     }
 
