@@ -327,14 +327,22 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
             "degree start", "middlesex", "lowell",
         )
     )
-    if not is_edu_or_part_date and any(k in q for k in ("notice period", "when can you start", "start date", "earliest start", "availability", "available to start", "available for", "date available")):
-        if ftype == "date":
+    if not is_edu_or_part_date and any(k in q for k in ("notice period", "when can you start", "start date", "earliest start", "availability", "available to start", "available for", "date available", "available date")):
+        asks_calendar_date = (
+            ftype == "date"
+            or (
+                not options
+                and not is_yes_no_options
+                and any(k in q for k in ("date available", "available date", "earliest start date", "available start date", "yyyy-mm-dd"))
+            )
+        )
+        if asks_calendar_date:
             iso_date = (date.today() + timedelta(days=14)).isoformat()
             return {"question": q_raw, "answer": iso_date, "category": "availability", "confidence": "high"}
-        opt = _match_option(options, ["yes", notice_period, "2 weeks", "two weeks", "immediately", "immediate", "1-2 weeks", "less than 2 weeks"])
+        opt = _match_option(options, ["yes", "2 weeks", "two weeks", notice_period, "1-2 weeks", "2-4 weeks", "immediately", "immediate", "less than 2 weeks"])
         return {
             "question": q_raw,
-            "answer": opt or ("Yes" if "available for" in q or is_yes_no_options else notice_period),
+            "answer": opt or ("Yes" if "available for" in q or is_yes_no_options else (notice_period or "2 weeks")),
             "category": "availability",
             "confidence": "high",
         }

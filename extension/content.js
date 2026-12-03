@@ -584,13 +584,13 @@
     for (const inp of fileInputs) {
       const host = getShadowHost(inp);
       // Prefer semantic field wrappers first; otherwise walk up to the largest ancestor that still
-      // owns ONLY this single file input (handles hidden dropdown wrappers like Jobvite's .jv-add-attachment).
+      // owns ONLY this single file input (handles ZipRecruiter/React dropzones & hidden Jobvite wrappers).
       let container =
         closestDeep(inp, '.ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
       if (!container) {
         let cur = getParentDeep(inp);
         let best = cur;
-        for (let k = 0; k < 6 && cur && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(cur.tagName); k++) {
+        for (let k = 0; k < 8 && cur && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(cur.tagName); k++) {
           const countInCur = querySelectorAllDeep('input[type="file"]', cur).length;
           if (countInCur > 1) break;
           best = cur;
@@ -599,18 +599,22 @@
         container = best;
       }
       const fileLbl = extractLabel(inp);
+      // Also check previous sibling of container (e.g., <label>Cover Letter</label><div class="dropzone">...</div>)
+      const prevSibTxt = (container?.previousElementSibling?.innerText || container?.previousElementSibling?.textContent || '').trim().slice(0, 120);
       // Use textContent (not just innerText) because hidden file-picker menus (e.g. Jobvite ng-hide) have empty innerText!
       const containerTxt = ((container?.innerText || '').trim() || (container?.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 320);
-      const ctx = `${fileLbl} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
+      const ctx = `${fileLbl} ${prevSibTxt} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
-      if ((ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx)) && !hasCoverTextarea && !coverInput) {
+      const isCoverCtx = ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
+      if (isCoverCtx && !coverInput) {
         coverInput = inp;
+        coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
       } else if ((ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
         resumeInput = inp;
       }
     }
     if (!resumeInput && fileInputs.length > 0) {
-      resumeInput = fileInputs.find((i) => i !== coverInput) || fileInputs[0];
+      resumeInput = fileInputs.find((i) => i !== coverInput) || null;
     }
 
     async function setPdf(inputEl, pdfUrl, filename, kind) {
@@ -645,7 +649,7 @@
     if (resumeInput && job.resume_pdf_url) {
       if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf', 'resume')) uploaded++;
     }
-    if (coverInput && job.cover_letter_pdf_url && !hasCoverTextarea) {
+    if (coverInput && job.cover_letter_pdf_url && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
       if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover')) uploaded++;
     }
     return uploaded;
@@ -1311,11 +1315,13 @@
         host?.getAttribute?.('required') === 'true' ||
         rawLabel.includes('*')
       );
+      const phLow = (el.getAttribute('placeholder') || '').toLowerCase();
+      const looksLikeDateText = tag === 'input' && inpType === 'text' && (phLow.includes('yyyy-mm-dd') || phLow.includes('mm/dd/yyyy'));
       fieldsMeta.push({
         id: fid,
         label,
         options,
-        field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : 'text') : tag,
+        field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : (looksLikeDateText ? 'date' : 'text')) : tag,
         required: isReq,
         max_length: (el.maxLength && el.maxLength > 0 && el.maxLength < 100000) ? el.maxLength : null,
       });
@@ -1992,11 +1998,13 @@
       const options = tag === 'select'
         ? Array.from(el.options).map((o) => o.text.trim()).filter(Boolean)
         : null;
+      const phLow = (el.getAttribute('placeholder') || '').toLowerCase();
+      const looksLikeDateText = tag === 'input' && inpType === 'text' && (phLow.includes('yyyy-mm-dd') || phLow.includes('mm/dd/yyyy'));
       fieldsMeta.push({
         id: fid,
         label,
         options,
-        field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : 'text') : tag,
+        field_type: tag === 'input' ? (inpType === 'number' || inpType === 'date' || inpType === 'url' ? inpType : (looksLikeDateText ? 'date' : 'text')) : tag,
         required: isReq,
         max_length: (el.maxLength && el.maxLength > 0 && el.maxLength < 100000) ? el.maxLength : null,
       });

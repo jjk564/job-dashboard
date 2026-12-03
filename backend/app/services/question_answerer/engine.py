@@ -67,7 +67,7 @@ def answer_single_question(
     portfolio = (profile_data.get("portfolio_url") or github or linkedin).strip()
     work_auth = (profile_data.get("work_authorization") or "Authorized to work in the US without sponsorship").strip()
     desired_salary = (profile_data.get("desired_salary") or "").strip()
-    notice_period = (profile_data.get("notice_period") or "Immediate / 2 weeks").strip()
+    notice_period = (profile_data.get("notice_period") or "2 weeks").strip()
     master_resume = (profile_data.get("master_resume_text") or "").strip()
 
     company = (job_data.get("company") or "the company").strip()

@@ -1790,6 +1790,14 @@ Automated Threat Intelligence Log Analyzer (Python, SQLite, Folium, REST APIs)
         assert reset_res.status_code == 200
         assert reset_res.json()["qa_api_key_configured"] is False
 
+    # 6. Date Available (both text YYYY-MM-DD and native date) defaults to 2 weeks from today
+    from datetime import date, timedelta
+    from app.services.question_answerer import answer_single_question
+    expected_2w = (date.today() + timedelta(days=14)).isoformat()
+    assert answer_single_question("Date Available", job, profile, skills, field_type="text")["answer"] == expected_2w
+    assert answer_single_question("Date Available", job, profile, skills, field_type="date")["answer"] == expected_2w
+
+
 
 
 
