@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import init_db
-from .routers import jobs, discovery, profile, assistant, analytics, search_profiles, autopilot
+from .routers import jobs, discovery, profile, assistant, analytics, search_profiles, autopilot, high_signal
 from .services.autopilot import start_autopilot_background_daemon, stop_autopilot_background_daemon
 
 BOOT_ID = str(int(time.time() * 1000))
@@ -41,6 +41,7 @@ app.include_router(search_profiles.router)
 app.include_router(assistant.router)
 app.include_router(analytics.router)
 app.include_router(autopilot.router)
+app.include_router(high_signal.router)
 
 @app.get("/api/health")
 async def health_check():

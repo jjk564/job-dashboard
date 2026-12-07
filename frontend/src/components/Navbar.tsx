@@ -7,13 +7,14 @@ import {
   Plus, 
   Link2, 
   Settings,
-  Bot
+  Bot,
+  Target
 } from 'lucide-react';
 
 interface NavbarProps {
   appName?: string;
-  activeTab: 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics';
-  setActiveTab: (tab: 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics') => void;
+  activeTab: 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics' | 'high-signal';
+  setActiveTab: (tab: 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics' | 'high-signal') => void;
   onOpenAddJob: () => void;
   onOpenImportUrl: () => void;
   onOpenSettings: (tab?: 'ai' | 'hidden') => void;
@@ -114,6 +115,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <BarChart3 className="w-4 h-4" />
               <span>Analytics</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('high-signal')}
+              className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+                activeTab === 'high-signal'
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'text-teal-300 hover:text-white hover:bg-slate-700/50'
+              }`}
+              title="Isolated High-Signal Traction Workspace"
+            >
+              <Target className="w-4 h-4" />
+              <span>High-Signal</span>
             </button>
           </nav>
 

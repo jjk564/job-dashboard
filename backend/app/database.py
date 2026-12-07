@@ -38,6 +38,8 @@ async def get_db():
             await session.close()
 
 async def init_db():
+    # Ensure isolated High-Signal models are registered on Base.metadata before create_all
+    from . import models_high_signal  # noqa: F401
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         # Migrate columns for jobs table if not present

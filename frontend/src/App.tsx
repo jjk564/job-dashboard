@@ -5,6 +5,7 @@ import { AutopilotDashboard } from './components/Autopilot/AutopilotDashboard';
 import { JobDiscovery } from './components/Discovery/JobDiscovery';
 import { ProfileManager } from './components/Profile/ProfileManager';
 import { AnalyticsDashboard } from './components/Analytics/AnalyticsDashboard';
+import { HighSignalWorkspace } from './components/HighSignal/HighSignalWorkspace';
 import { JobDetailDrawer } from './components/JobDetails/JobDetailDrawer';
 import { ImportJobModal } from './components/Common/ImportJobModal';
 import { AddJobModal } from './components/Common/AddJobModal';
@@ -13,8 +14,8 @@ import { Job, JobStatus } from './types';
 import { api } from './api/client';
 import type { JobPlatformProps } from './entry';
 
-type AppTab = 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics';
-const VALID_TABS: AppTab[] = ['pipeline', 'autopilot', 'discovery', 'profile', 'analytics'];
+type AppTab = 'pipeline' | 'autopilot' | 'discovery' | 'profile' | 'analytics' | 'high-signal';
+const VALID_TABS: AppTab[] = ['pipeline', 'autopilot', 'discovery', 'profile', 'analytics', 'high-signal'];
 
 function getInitialTab(): AppTab {
   if (typeof window !== 'undefined') {
@@ -305,6 +306,12 @@ export const App: React.FC<JobPlatformProps> = ({ appName, theme }) => {
             {activeTab === 'analytics' && (
               <div className="flex-1 overflow-y-auto">
                 <AnalyticsDashboard />
+              </div>
+            )}
+
+            {activeTab === 'high-signal' && (
+              <div className="flex-1 overflow-y-auto">
+                <HighSignalWorkspace onJobPromoted={handleJobAdded} />
               </div>
             )}
           </>

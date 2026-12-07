@@ -1,7 +1,51 @@
 # JobPulse 💼
-> **A Privacy-First, Local Job Search & Application Copilot**
+> **A Privacy-First, Local Job Search Pipeline, Multi-Board Aggregator & High-Signal Traction Copilot**
 
-JobPulse is an autonomous, local-first dashboard designed to accelerate and automate your job search and application pipeline. Everything runs locally on your machine with a private SQLite database (`jobs.db`) — keeping your applications, resumes, notes, and credentials 100% private.
+## 🎯 Problem Statement
+
+Modern software engineering job searches fail in two opposite ways:
+1. **Fragmented manual tracking** across 15+ ATS platforms (Greenhouse, Lever, Ashby, Big Tech career portals, and aggregators) burns hours on repetitive copying, stale/reposted listings, and untracked follow-ups.
+2. **Blind high-volume applying** produces near-zero recruiter callbacks when resumes lack SWE-first framing, verifiable project proof, posting freshness filtering, and warm outreach.
+
+**JobPulse** solves both in a 100% local-first stack (`jobs.db` SQLite with WAL concurrency) — keeping resumes, applications, outreach notes, and credentials completely private on your machine.
+
+---
+
+## 🏗️ System Architecture
+
+```mermaid
+flowchart TB
+    UI["React 18 + TypeScript + Vite SPA<br/>(Kanban Pipeline • Autopilot • Discovery • High-Signal Mode • Analytics)"]
+    API["FastAPI Async REST API<br/>(8 Modular Routers)"]
+    DB[("SQLite (aiosqlite + WAL)<br/>Core Tables + Isolated High-Signal Tables")]
+
+    subgraph Engines["Core Backend Services"]
+        AGG["Concurrent Multi-Board Aggregator<br/>(15+ ATS & Career Portals + TTL Cache)"]
+        CLS["Orthogonal Role Classifier &<br/>ATS Fit Scoring Engine"]
+        TRAP["Bot-Trap & AI Honeypot Detector"]
+        PLAY["Playwright Browser Autofill Copilot"]
+        HS["Isolated High-Signal Traction Engine<br/>(Tier/Freshness • Caps • Airtight Builds • Warm Outreach)"]
+    end
+
+    UI <-->|"JSON / REST (/api/*)"| API
+    API <--> DB
+    API --> AGG
+    API --> CLS
+    API --> TRAP
+    API --> PLAY
+    API --> HS
+    HS -.->|"Read-only scout"| AGG
+```
+
+---
+
+## 🛠️ Engineering Highlights & Verifiable Proof
+
+- **Async SQLite Concurrency (`WAL` + `busy_timeout`)**: Configured SQLAlchemy async engine with Write-Ahead Logging so background scraping, live UI sync, and API writes never lock up.
+- **Orthogonal IC vs. Manager Role Classifier**: Infers `(track, level, discipline)` independently from titles and descriptions to prevent false-positive seniority mismatches.
+- **Bot-Trap & AI Honeypot Detection**: Scans job descriptions for hidden prompt injections and human-check traps before drafting or autofilling applications.
+- **Isolated High-Signal Traction Workspace (`/api/high-signal/*`)**: Runs in parallel to the main Pipeline & Autopilot with its own 4 database tables — enforcing daily/weekly application caps, scoring Tier 1 (SWE/Backend/Data/Automation) vs. Tier 2 (Hybrid Technical/Systems) freshness, injecting **Airtight Builds** proof into tailored resumes/cover letters, and tracking warm outreach conversion vs. cold applies.
+- **Automated Quality Guardrails**: Full `pytest` async unit & API test suite (`python -m pytest`) plus a custom frontend theme-token & hardcoded-hex lint guard (`npm run lint:css`) enforced on every production build.
 
 ---
 
@@ -40,6 +84,12 @@ JobPulse is an autonomous, local-first dashboard designed to accelerate and auto
 7. **Analytics & Skills Intelligence**
    - Application funnel conversion rates (Response rate, Interview rate).
    - Real-time frequency analysis of top in-demand skills across all jobs in your pipeline.
+
+8. **High-Signal Traction Mode (Isolated Workspace)**
+   - **Target Tiers & Freshness Engine**: Ranks fresh Tier 1 (Core SWE / Backend / Data / Automation) and Tier 2 (Hybrid Technical / Systems / Solutions) listings while flagging stale or reposted jobs.
+   - **Daily & Weekly Application Caps**: Quality-First Copilot enforces pacing guardrails (default 3/day, 15/week) so effort goes into high-fit roles instead of burnout clicking.
+   - **Airtight Builds Portfolio Manager**: Stores structured project proof (problem statement, architecture, GitHub/live URLs, test proof, measurable outcomes) and injects the closest matching builds into SWE-framed resumes and cover letters.
+   - **Warm Outreach & Signal Analytics**: Auto-drafts concise peer-engineer, hiring-manager, and recruiter notes with 4-day follow-up tracking and compares warm-outreach vs. cold-apply interview rates.
 
 ---
 
@@ -158,9 +208,14 @@ Job Dashboard/
 
 ---
 
-## 🧪 Running Tests
+## 🧪 Verification & Tests
 
-To run the full backend test suite:
+Run the full backend unit & integration test suite:
 ```bash
 python -m pytest
+```
+
+Run the frontend theme-token lint guard, TypeScript type-check, and production bundle build:
+```bash
+cd frontend && npm run build
 ```

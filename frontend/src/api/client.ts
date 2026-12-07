@@ -11,6 +11,13 @@ import {
   AutopilotRunSummary,
   AutopilotJobResult,
   AnsweredQuestion,
+  HighSignalConfig,
+  PacingStatus,
+  PortfolioProject,
+  HighSignalTarget,
+  OutreachTouchpoint,
+  HighSignalCopilotSummary,
+  HighSignalAnalytics,
 } from '../types';
 
 const API_BASE = '/api';
@@ -493,5 +500,200 @@ export const api = {
     const res = await fetch(`${API_BASE}/health`, { cache: 'no-store' });
     if (!res.ok) throw new Error('Health check failed');
     return res.json();
+  },
+
+  // Isolated High-Signal Mode API
+  highSignal: {
+    async getConfig(): Promise<HighSignalConfig> {
+      const res = await fetch(`${API_BASE}/high-signal/config`);
+      if (!res.ok) throw new Error('Failed to load High-Signal config');
+      return res.json();
+    },
+
+    async updateConfig(updates: Partial<HighSignalConfig>): Promise<HighSignalConfig> {
+      const res = await fetch(`${API_BASE}/high-signal/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      if (!res.ok) throw new Error('Failed to save High-Signal config');
+      return res.json();
+    },
+
+    async getPacing(): Promise<PacingStatus> {
+      const res = await fetch(`${API_BASE}/high-signal/pacing`);
+      if (!res.ok) throw new Error('Failed to fetch pacing status');
+      return res.json();
+    },
+
+    async getProjects(): Promise<PortfolioProject[]> {
+      const res = await fetch(`${API_BASE}/high-signal/projects`);
+      if (!res.ok) throw new Error('Failed to fetch portfolio projects');
+      return res.json();
+    },
+
+    async createProject(payload: Partial<PortfolioProject>): Promise<PortfolioProject> {
+      const res = await fetch(`${API_BASE}/high-signal/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to create portfolio project');
+      return res.json();
+    },
+
+    async updateProject(id: number, payload: Partial<PortfolioProject>): Promise<PortfolioProject> {
+      const res = await fetch(`${API_BASE}/high-signal/projects/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to update portfolio project');
+      return res.json();
+    },
+
+    async deleteProject(id: number): Promise<void> {
+      const res = await fetch(`${API_BASE}/high-signal/projects/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete portfolio project');
+    },
+
+    async seedStarterProjects(): Promise<PortfolioProject[]> {
+      const res = await fetch(`${API_BASE}/high-signal/projects/seed-starters`, { method: 'POST' });
+      if (!res.ok) throw new Error('Failed to seed starter builds');
+      return res.json();
+    },
+
+    async getTargets(status?: string, tier?: string): Promise<HighSignalTarget[]> {
+      const params = new URLSearchParams();
+      if (status) params.append('status', status);
+      if (tier) params.append('tier', tier);
+      const res = await fetch(`${API_BASE}/high-signal/targets?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load High-Signal targets');
+      return res.json();
+    },
+
+    async createTarget(payload: {
+      title: string;
+      company: string;
+      location?: string;
+      workplace_type?: string;
+      url?: string;
+      description?: string;
+      posted_at?: string;
+      notes?: string;
+    }): Promise<HighSignalTarget> {
+      const res = await fetch(`${API_BASE}/high-signal/targets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to add High-Signal target');
+      return res.json();
+    },
+
+    async updateTarget(
+      id: number,
+      payload: { status?: string; notes?: string; force_over_cap?: boolean }
+    ): Promise<HighSignalTarget> {
+      const res = await fetch(`${API_BASE}/high-signal/targets/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || 'Failed to update High-Signal target');
+      }
+      return res.json();
+    },
+
+    async deleteTarget(id: number): Promise<void> {
+      const res = await fetch(`${API_BASE}/high-signal/targets/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete High-Signal target');
+    },
+
+    async regenerateMaterials(id: number): Promise<HighSignalTarget> {
+      const res = await fetch(`${API_BASE}/high-signal/targets/${id}/regenerate-materials`, { method: 'POST' });
+      if (!res.ok) throw new Error('Failed to regenerate SWE materials');
+      return res.json();
+    },
+
+    async promoteTarget(id: number): Promise<{ promoted: boolean; already_linked: boolean; job: Job; target: HighSignalTarget }> {
+      const res = await fetch(`${API_BASE}/high-signal/targets/${id}/promote`, { method: 'POST' });
+      if (!res.ok) throw new Error('Failed to promote target to Pipeline');
+      return res.json();
+    },
+
+    async runCopilot(payload: { force_refresh?: boolean; query_override?: string } = {}): Promise<HighSignalCopilotSummary> {
+      const res = await fetch(`${API_BASE}/high-signal/copilot/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to run Quality-First Copilot');
+      return res.json();
+    },
+
+    async getOutreach(status?: string, targetId?: number): Promise<OutreachTouchpoint[]> {
+      const params = new URLSearchParams();
+      if (status) params.append('status', status);
+      if (targetId !== undefined) params.append('target_id', String(targetId));
+      const res = await fetch(`${API_BASE}/high-signal/outreach?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load warm outreach touchpoints');
+      return res.json();
+    },
+
+    async createOutreach(payload: {
+      target_id: number;
+      contact_name?: string;
+      contact_role?: string;
+      contact_url?: string;
+      channel?: string;
+      message_draft?: string;
+      notes?: string;
+    }): Promise<OutreachTouchpoint> {
+      const res = await fetch(`${API_BASE}/high-signal/outreach`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to create outreach touchpoint');
+      return res.json();
+    },
+
+    async updateOutreach(id: number, payload: Partial<OutreachTouchpoint>): Promise<OutreachTouchpoint> {
+      const res = await fetch(`${API_BASE}/high-signal/outreach/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to update outreach touchpoint');
+      return res.json();
+    },
+
+    async deleteOutreach(id: number): Promise<void> {
+      const res = await fetch(`${API_BASE}/high-signal/outreach/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete outreach touchpoint');
+    },
+
+    async generateOutreachDraft(payload: {
+      target_id: number;
+      contact_role: string;
+      contact_name?: string;
+    }): Promise<{ draft: string; featured_project?: string | null }> {
+      const res = await fetch(`${API_BASE}/high-signal/outreach/draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Failed to generate outreach draft');
+      return res.json();
+    },
+
+    async getAnalytics(): Promise<HighSignalAnalytics> {
+      const res = await fetch(`${API_BASE}/high-signal/analytics`);
+      if (!res.ok) throw new Error('Failed to load High-Signal analytics');
+      return res.json();
+    },
   },
 };

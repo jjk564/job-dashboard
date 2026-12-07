@@ -257,3 +257,144 @@ export interface AutofillPayload {
   summary: string;
   cover_letter_snippet: string;
 }
+
+// Isolated High-Signal Mode types
+export type HighSignalTier = 'tier_1_swe' | 'tier_2_hybrid' | 'tier_3_broad';
+export type HighSignalTargetStatus = 'queued' | 'applied' | 'outreach_sent' | 'interviewing' | 'offer' | 'archived';
+export type OutreachRole = 'engineer' | 'hiring_manager' | 'recruiter';
+export type OutreachChannel = 'linkedin' | 'email' | 'github' | 'other';
+export type OutreachStatus = 'draft' | 'sent' | 'followed_up' | 'replied' | 'no_response';
+
+export interface HighSignalConfig {
+  id: number;
+  daily_app_cap: number;
+  weekly_app_cap: number;
+  max_posting_age_days: number;
+  min_signal_score: number;
+  enabled_tiers: HighSignalTier[];
+  avoid_reposts: boolean;
+  sources: string[];
+  target_keywords: string[];
+  location: string;
+  include_remote: boolean;
+  last_run_at?: string | null;
+  last_run_summary?: HighSignalCopilotSummary | null;
+  updated_at?: string | null;
+}
+
+export interface PacingStatus {
+  daily_used: number;
+  daily_cap: number;
+  daily_remaining: number;
+  weekly_used: number;
+  weekly_cap: number;
+  weekly_remaining: number;
+  is_daily_capped: boolean;
+  is_weekly_capped: boolean;
+  queued_count: number;
+  outreach_drafts: number;
+  outreach_sent: number;
+  follow_ups_due: number;
+}
+
+export interface PortfolioProject {
+  id: number;
+  name: string;
+  tagline: string;
+  problem_statement: string;
+  architecture_summary: string;
+  tech_stack: string[];
+  github_url: string;
+  live_url: string;
+  test_proof: string;
+  measurable_outcomes: string;
+  is_featured: boolean;
+  display_order: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface OutreachTouchpoint {
+  id: number;
+  target_id: number;
+  contact_name: string;
+  contact_role: OutreachRole;
+  contact_url: string;
+  channel: OutreachChannel;
+  message_draft: string;
+  status: OutreachStatus;
+  sent_at?: string | null;
+  follow_up_due_at?: string | null;
+  notes: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  target_title?: string;
+  target_company?: string;
+  target_url?: string;
+}
+
+export interface HighSignalTarget {
+  id: number;
+  linked_job_id?: number | null;
+  title: string;
+  company: string;
+  location: string;
+  workplace_type: string;
+  url: string;
+  source: string;
+  description: string;
+  posted_at?: string | null;
+  age_days?: number | null;
+  is_repost_suspect: boolean;
+  target_tier: HighSignalTier;
+  signal_score: number;
+  fit_score: number;
+  freshness_score: number;
+  matched_skills: string[];
+  matched_project_ids: number[];
+  tailored_swe_resume: string;
+  tailored_cover_letter: string;
+  status: HighSignalTargetStatus;
+  applied_at?: string | null;
+  notes: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  touchpoints: OutreachTouchpoint[];
+}
+
+export interface HighSignalCopilotSummary {
+  started_at: string;
+  finished_at: string;
+  capped: boolean;
+  message: string;
+  scanned_count: number;
+  filtered_stale_or_repost: number;
+  filtered_tier_mismatch: number;
+  queued_new_count: number;
+  queued_targets: {
+    id: number;
+    title: string;
+    company: string;
+    target_tier: HighSignalTier;
+    signal_score: number;
+    freshness_score: number;
+  }[];
+  pacing: PacingStatus;
+}
+
+export interface HighSignalAnalytics {
+  total_targets: number;
+  warm_outreach: {
+    applied: number;
+    interviewing: number;
+    interview_rate_percent: number;
+  };
+  cold_only: {
+    applied: number;
+    interviewing: number;
+    interview_rate_percent: number;
+  };
+  outreach_reply_rate_percent: number;
+  outreach_sent_total: number;
+  tier_breakdown: Record<string, { total: number; applied: number; interviewing: number }>;
+}
