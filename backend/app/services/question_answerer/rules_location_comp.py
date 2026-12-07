@@ -158,6 +158,43 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
             "confidence": "high" if addr_val else "manual_needed",
         }
 
+    # City and State combined field (MUST run before separate State / City rules!)
+    if any(k in q for k in ("city and state", "city & state", "city, state", "city/state", "city / state")):
+        raw_cs = f"{city_only}, {state_abbr}".strip(", ") if (city_only and state_abbr) else (clean_location or "Weymouth, MA")
+        city_state = re.sub(r"\s+\d{5}(?:-\d{4})?$", "", raw_cs).strip()
+        opt = _match_option(options, [city_state, clean_location, f"{city_only}, {state_full}"])
+        return {
+            "question": q_raw,
+            "answer": opt or city_state,
+            "category": "location",
+            "confidence": "high",
+        }
+
+    # Time Zone questions (Candidate is based in Massachusetts -> Eastern Time Zone / ET)
+    if "time zone" in q or "timezone" in q:
+        asks_eastern = any(k in q for k in ("eastern", " est", "(est", " edt", "(edt", "u.s. time zone", "us time zone", "united states time zone", "north american time zone"))
+        asks_other_tz = any(k in q for k in ("central time", "central timezone", " cst", " cdt", "mountain time", "mountain timezone", " mst", " mdt", "pacific time", "pacific timezone", " pst", " pdt", "alaska", "hawaii", "emea", "apac", "cet", "gmt", "bst", "ist"))
+        if is_yes_no_options or q.startswith(("are you", "do you", "can you", "is your")):
+            if asks_other_tz and not asks_eastern:
+                ans_tz = _match_option(options, ["no"]) or "No"
+            elif asks_eastern:
+                ans_tz = _match_option(options, ["yes"]) or "Yes"
+            else:
+                ans_tz = _match_option(options, ["yes"]) or "Yes"
+            return {
+                "question": q_raw,
+                "answer": ans_tz,
+                "category": "location",
+                "confidence": "high",
+            }
+        opt = _match_option(options, ["eastern", "est", "edt", "et", "america/new_york", "utc-5", "gmt-5"])
+        return {
+            "question": q_raw,
+            "answer": opt or "Eastern Time (ET)",
+            "category": "location",
+            "confidence": "high",
+        }
+
     # Separate State / Province field (strict — NEVER matches "please state your..." or "decline to state"!)
     if (
         q in (

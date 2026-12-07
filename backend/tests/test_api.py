@@ -1797,6 +1797,27 @@ Automated Threat Intelligence Log Analyzer (Python, SQLite, Folium, REST APIs)
     assert answer_single_question("Date Available", job, profile, skills, field_type="text")["answer"] == expected_2w
     assert answer_single_question("Date Available", job, profile, skills, field_type="date")["answer"] == expected_2w
 
+    # 7. ZipRecruiter Libra Solutions screening questions (City & State, US residence, Central Time Zone)
+    p_ma = {**profile, "location": "Weymouth, MA 02189"}
+    assert answer_single_question("What city and state do you reside in?", job, p_ma, skills)["answer"] == "Weymouth, MA"
+    assert answer_single_question(
+        "Are you legally authorized to work in the United States WITHOUT the need for sponsorship either now or in the future?",
+        job, p_ma, skills, options=["Yes", "No"], field_type="radio",
+    )["answer"] == "Yes"
+    assert answer_single_question(
+        "Do you live full-time in the United States?",
+        job, p_ma, skills, options=["Yes", "No"], field_type="radio",
+    )["answer"] == "Yes"
+    assert answer_single_question(
+        "Are you based, full-time, in the Central Time Zone?",
+        job, p_ma, skills, options=["Yes", "No"], field_type="radio",
+    )["answer"] == "No"
+    assert answer_single_question(
+        "Are you based in the Eastern Time Zone?",
+        job, p_ma, skills, options=["Yes", "No"], field_type="radio",
+    )["answer"] == "Yes"
+
+
 
 
 

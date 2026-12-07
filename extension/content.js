@@ -953,7 +953,7 @@
     };
 
     let cur = anchor;
-    for (let depth = 0; depth < 7 && cur && !['FORM', 'BODY', 'MAIN', 'SECTION', 'HTML'].includes(cur.tagName); depth++) {
+    for (let depth = 0; depth < 7 && cur && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(cur.tagName); depth++) {
       if (depth > 0 && countGroupsIn(cur) > 1) break;
 
       // Check previous sibling of cur FIRST (most common: <div class="question-label">...</div><spl-radio-group>...</spl-radio-group>)
@@ -1411,10 +1411,22 @@
         // Combine container key + name so Shadow DOM components that reuse generic names stay cleanly separated per question!
         groupKey = `${grpContainer.__jpRadioGroupKey}__${groupKey}`;
       } else if (!groupKey) {
-        const parent = getParentDeep(getShadowHost(r) || r);
-        if (parent) {
-          if (!parent.__jpRadioGroupKey) parent.__jpRadioGroupKey = `rp_${seq++}`;
-          groupKey = parent.__jpRadioGroupKey;
+        // React controlled radio groups often omit `name` and wrap each input in its own <label>.
+        // Walk up past <label> to the nearest container holding 2..10 radio inputs so Yes/No stay grouped!
+        let p = getParentDeep(getShadowHost(r) || r);
+        let groupAncestor = p;
+        for (let up = 0; up < 5 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); up++) {
+          const cnt = querySelectorAllDeep('input[type="radio"]', p).length;
+          if (cnt >= 2 && cnt <= 10) {
+            groupAncestor = p;
+            break;
+          }
+          if (cnt > 10) break;
+          p = getParentDeep(p);
+        }
+        if (groupAncestor) {
+          if (!groupAncestor.__jpRadioGroupKey) groupAncestor.__jpRadioGroupKey = `rp_${seq++}`;
+          groupKey = groupAncestor.__jpRadioGroupKey;
         } else {
           groupKey = `rg_${seq++}`;
         }
@@ -1441,7 +1453,7 @@
       });
     }
 
-    // 2.5 Collect custom button-toggle & Shadow DOM radio groups (SmartRecruiters spl-radio-group, Ashby, Greenhouse, Workable)
+    // 2.5 Collect custom button-toggle & Shadow DOM radio groups (SmartRecruiters spl-radio-group, Ashby, Greenhouse, Workable, ZipRecruiter)
     const btnRadioGroups = querySelectorAllDeep('[role="radiogroup"], spl-radio-group', scopeRoot).filter((g) => {
       if (!isControlOrHostVisible(g)) return false;
       if (g.closest && g.closest('#jobpulse-native-hud')) return false;
@@ -1449,6 +1461,32 @@
       const rawBtns = querySelectorAllDeep('button, [role="radio"], spl-radio', g).filter(isControlOrHostVisible);
       return rawBtns.length >= 2;
     });
+    // Also catch orphan [role="radio"] controls that lack a [role="radiogroup"] ancestor
+    const orphanRoleRadios = querySelectorAllDeep('[role="radio"]', scopeRoot).filter((el) => {
+      if (!isControlOrHostVisible(el)) return false;
+      if (el.closest && el.closest('#jobpulse-native-hud')) return false;
+      if (closestDeep(el, '[role="radiogroup"], spl-radio-group')) return false;
+      if (el.tagName.toLowerCase() === 'input') return false;
+      return true;
+    });
+    const orphanRoleContainers = new Set();
+    for (const rr of orphanRoleRadios) {
+      let p = getParentDeep(rr);
+      for (let up = 0; up < 5 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); up++) {
+        const cnt = querySelectorAllDeep('[role="radio"]', p).filter(isControlOrHostVisible).length;
+        if (cnt >= 2 && cnt <= 10) {
+          orphanRoleContainers.add(p);
+          break;
+        }
+        if (cnt > 10) break;
+        p = getParentDeep(p);
+      }
+    }
+    for (const oc of orphanRoleContainers) {
+      if (!btnRadioGroups.includes(oc) && querySelectorAllDeep('input[type="radio"]', oc).length === 0) {
+        btnRadioGroups.push(oc);
+      }
+    }
     const handledCustomRadios = new Set();
     for (const grp of btnRadioGroups) {
       grp.__jpSeen = true;
@@ -1641,8 +1679,19 @@
             const clickTarget = targetRadio.closest('label') || targetRadio;
             clickTarget.click();
             if (!targetRadio.checked) {
+              targetRadio.click();
+            }
+            if (!targetRadio.checked) {
               const host = getShadowHost(targetRadio);
               if (host) host.click();
+            }
+            if (!targetRadio.checked) {
+              const rWin = targetRadio.ownerDocument?.defaultView || window;
+              const chkSetter = Object.getOwnPropertyDescriptor(rWin.HTMLInputElement.prototype, 'checked')?.set;
+              if (chkSetter) chkSetter.call(targetRadio, true);
+              else targetRadio.checked = true;
+              targetRadio.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              targetRadio.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
             }
             filledCount++;
           }
