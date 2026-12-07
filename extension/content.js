@@ -562,17 +562,23 @@
     if (!job || (!job.resume_pdf_url && !job.cover_letter_pdf_url)) return 0;
 
     // Pierces Shadow DOM (e.g. SmartRecruiters <spl-dropzone> / <spl-file-picker>)
-    const fileInputs = querySelectorAllDeep('input[type="file"]', scopeRoot).filter((inp) => {
-      const accept = (inp.getAttribute('accept') || '').toLowerCase();
-      if (accept && !accept.includes('pdf') && !accept.includes('doc') && (accept.includes('image') || accept.includes('.png') || accept.includes('.jpg'))) {
-        return false;
-      }
-      return true;
-    });
-    if (!fileInputs.length) return 0;
+    const filterDocFileInputs = (root) =>
+      querySelectorAllDeep('input[type="file"]', root).filter((inp) => {
+        const accept = (inp.getAttribute('accept') || '').toLowerCase();
+        if (accept && !accept.includes('pdf') && !accept.includes('doc') && (accept.includes('image') || accept.includes('.png') || accept.includes('.jpg'))) {
+          return false;
+        }
+        return true;
+      });
+
+    let fileInputs = filterDocFileInputs(scopeRoot);
+    if (!fileInputs.length && scopeRoot !== document) {
+      fileInputs = filterDocFileInputs(document);
+    }
 
     let resumeInput = null;
     let coverInput = null;
+    let coverContainer = null;
     const hasCoverTextarea = Boolean(
       querySelectorAllDeep('textarea', scopeRoot).find((ta) => {
         if (!isVisible(ta)) return false;
@@ -599,15 +605,29 @@
         container = best;
       }
       const fileLbl = extractLabel(inp);
-      // Also check previous sibling of container (e.g., <label>Cover Letter</label><div class="dropzone">...</div>)
       const prevSibTxt = (container?.previousElementSibling?.innerText || container?.previousElementSibling?.textContent || '').trim().slice(0, 120);
-      // Use textContent (not just innerText) because hidden file-picker menus (e.g. Jobvite ng-hide) have empty innerText!
       const containerTxt = ((container?.innerText || '').trim() || (container?.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 320);
-      const ctx = `${fileLbl} ${prevSibTxt} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
+      let ctx = `${fileLbl} ${prevSibTxt} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
+      // If inner container only had "Click here to upload a file", check up to 2 outer wrappers for "Cover Letter" / "Resume"
+      if (!ctx.includes('cover') && !ctx.includes('resume') && !ctx.includes('cv') && container) {
+        let p = getParentDeep(container);
+        for (let step = 0; step < 2 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); step++) {
+          if (querySelectorAllDeep('input[type="file"]', p).length > 1) break;
+          const pSib = (p.previousElementSibling?.innerText || '').trim().slice(0, 100);
+          const pTxt = (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+          ctx += ` ${pSib} ${pTxt}`.toLowerCase();
+          if (ctx.includes('cover') || ctx.includes('resume') || ctx.includes('cv')) {
+            container = p;
+            break;
+          }
+          p = getParentDeep(p);
+        }
+      }
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
       const isCoverCtx = ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
       if (isCoverCtx && !coverInput) {
         coverInput = inp;
+        coverContainer = container;
         coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
       } else if ((ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
         resumeInput = inp;
@@ -617,23 +637,39 @@
       resumeInput = fileInputs.find((i) => i !== coverInput) || null;
     }
 
-    async function setPdf(inputEl, pdfUrl, filename, kind) {
-      if (!inputEl || !pdfUrl) return false;
-      syncPerHrefState();
-      // Never re-upload the same resume/cover letter on the same page!
-      // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
-      // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
-      if (kind && uploadedKindsForHref.has(kind)) return false;
-      if (inputEl.__jpUploaded) return false;
-      if (inputEl.files && inputEl.files.length > 0) return false;
+    async function buildPdfDataTransfer(pdfUrl, filename) {
       const res = await sendBg({ type: 'FETCH_PDF', url: pdfUrl });
-      if (!res.ok || !res.base64) return false;
+      if (!res.ok || !res.base64) return null;
       const raw = atob(res.base64);
       const arr = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
       const file = new File([arr], filename || 'Resume.pdf', { type: 'application/pdf' });
       const dt = new DataTransfer();
       dt.items.add(file);
+      return dt;
+    }
+
+    function dispatchDropOnZone(zoneEl, dt) {
+      if (!zoneEl || !dt) return;
+      try {
+        for (const evName of ['dragenter', 'dragover', 'drop']) {
+          const ev = new DragEvent(evName, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt });
+          zoneEl.dispatchEvent(ev);
+        }
+      } catch (_) {}
+    }
+
+    async function setPdf(inputEl, pdfUrl, filename, kind, dropzoneEl = null) {
+      if (!inputEl || !pdfUrl) return false;
+      syncPerHrefState();
+      // Never re-upload the same resume on the same page!
+      // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
+      // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
+      if (kind === 'resume' && uploadedKindsForHref.has(kind)) return false;
+      if (inputEl.__jpUploaded) return false;
+      if (inputEl.files && inputEl.files.length > 0) return false;
+      const dt = await buildPdfDataTransfer(pdfUrl, filename);
+      if (!dt) return false;
       inputEl.files = dt.files;
       inputEl.__jpUploaded = true;
       if (kind) uploadedKindsForHref.add(kind);
@@ -643,6 +679,14 @@
       if (host) {
         host.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       }
+      // If React dropzone still shows "Click here to upload a file", also trigger synthetic DragEvent('drop')
+      if (dropzoneEl) {
+        await sleep(300);
+        const stillEmpty = /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || '');
+        if (stillEmpty) {
+          dispatchDropOnZone(dropzoneEl, dt);
+        }
+      }
       return true;
     }
 
@@ -650,8 +694,36 @@
       if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf', 'resume')) uploaded++;
     }
     if (coverInput && job.cover_letter_pdf_url && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
-      if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover')) uploaded++;
+      if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover', coverContainer)) uploaded++;
     }
+
+    // Fallback: ZipRecruiter / React dropzone without a mounted <input type="file"> inside the modal
+    if (!coverInput && job.cover_letter_pdf_url) {
+      const dropzones = querySelectorAllDeep('div, button, label, section', scopeRoot).filter((el) => {
+        if (!isVisible(el) || el.__jpDropTried) return false;
+        const txt = (el.innerText || '').trim();
+        if (!txt || txt.length > 90) return false;
+        return /click here to upload|upload a file|drop.*file/i.test(txt);
+      });
+      for (const dz of dropzones) {
+        let p = getParentDeep(dz);
+        let nearby = (dz.innerText || '').toLowerCase();
+        for (let step = 0; step < 3 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); step++) {
+          nearby += ' ' + (p.previousElementSibling?.innerText || '') + ' ' + (p.innerText || '').slice(0, 200);
+          p = getParentDeep(p);
+        }
+        if (/\bcover\b/.test(nearby.toLowerCase())) {
+          dz.__jpDropTried = true;
+          const dt = await buildPdfDataTransfer(job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf');
+          if (dt) {
+            dispatchDropOnZone(dz, dt);
+            uploaded++;
+            break;
+          }
+        }
+      }
+    }
+
     return uploaded;
   }
 
@@ -2377,7 +2449,11 @@
       'background:#1e293b;color:#38bdf8;border:1px solid #0284c7;border-radius:7px;padding:6px 10px;font-size:11.5px;font-weight:600;',
       async () => {
         refillBtn.textContent = 'Filling...';
-        querySelectorAllDeep('*').forEach((node) => { if (node.__jpComboTried) delete node.__jpComboTried; });
+        uploadedKindsForHref.delete('cover');
+        querySelectorAllDeep('*').forEach((node) => {
+          if (node.__jpComboTried) delete node.__jpComboTried;
+          if (node.__jpDropTried) delete node.__jpDropTried;
+        });
         const freshCtx = await sendBg({ type: 'GET_ACTIVE_AUTOFILL', url: window.location.href, force: true });
         const useCtx = (freshCtx.ok && freshCtx.data) ? freshCtx.data : ctxData;
         const res = await runAutoFill(useCtx);
