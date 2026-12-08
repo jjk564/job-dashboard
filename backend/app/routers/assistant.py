@@ -844,11 +844,17 @@ async def get_active_autofill(
             "cover_letter_pdf_url": f"/api/assistant/jobs/{job_obj.id}/packet-file/cover_letter_pdf" if cl_pdf_path and os.path.exists(cl_pdf_path) else None,
         }
 
+    has_master_resume = bool((profile_dict.get("master_resume_text") or "").strip())
+    full_name_slug = re.sub(r"[^A-Za-z0-9]+", "_", (profile_dict.get("full_name") or "").strip()).strip("_")
+    default_resume_filename = f"{full_name_slug}_Resume.pdf" if full_name_slug else "Resume.pdf"
+
     return {
         "matched": job_payload is not None,
         "profile": profile_dict,
         "skills": skills,
         "job": job_payload,
+        "default_resume_pdf_url": "/api/assistant/profile/resume-pdf" if has_master_resume else None,
+        "default_resume_filename": default_resume_filename,
         "queue": {
             "is_speed_run": len(q_jobs) > 1,
             "index": matched_idx,
@@ -1089,6 +1095,37 @@ async def download_job_packet_file(
     path_str = files.get(file_type) or files.get(f"legacy_{file_type}")
     if not path_str or not os.path.exists(path_str):
         raise HTTPException(status_code=404, detail="Exported PDF file not found")
+
+    return FileResponse(
+        path=path_str,
+        media_type="application/pdf",
+        filename=os.path.basename(path_str),
+    )
+
+
+@router.get("/profile/resume-pdf")
+async def download_profile_master_resume_pdf(db: AsyncSession = Depends(get_db)):
+    """Fallback master resume PDF for untracked job application tabs."""
+    from ..services.autopilot import ensure_candidate_profile
+    from ..services.question_answerer import export_application_files
+
+    profile_dict, _ = await ensure_candidate_profile(db)
+    master_text = (profile_dict.get("master_resume_text") or "").strip()
+    if not master_text:
+        raise HTTPException(status_code=404, detail="Master resume text is empty in My Profile")
+
+    files = export_application_files(
+        job_id=0,
+        company="General",
+        title=profile_dict.get("title") or "Software Engineer",
+        resume_md=master_text,
+        cover_letter_md="",
+        qa_bundle=[],
+        candidate_name=profile_dict.get("full_name") or "",
+    )
+    path_str = files.get("resume_pdf") or files.get("legacy_resume_pdf")
+    if not path_str or not os.path.exists(path_str):
+        raise HTTPException(status_code=404, detail="Failed to export master resume PDF")
 
     return FileResponse(
         path=path_str,

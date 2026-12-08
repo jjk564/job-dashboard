@@ -557,10 +557,13 @@
     try { el.blur(); } catch (_) {}
   }
 
-  async function attachFiles(job, scopeRoot = document, profile = null) {
+  async function attachFiles(job, scopeRoot = document, profile = null, defaultResumePdfUrl = null, defaultResumeFilename = 'Resume.pdf') {
     let uploaded = 0;
+    const effectiveResumePdfUrl = job?.resume_pdf_url || defaultResumePdfUrl || null;
+    const effectiveResumeFilename = job?.resume_filename || defaultResumeFilename || 'Resume.pdf';
+    const effectiveCoverPdfUrl = job?.cover_letter_pdf_url || null;
     const resumeTextFallback = (job?.resume_text || profile?.master_resume_text || '').trim();
-    if (!job || (!job.resume_pdf_url && !job.cover_letter_pdf_url && !resumeTextFallback)) return 0;
+    if (!effectiveResumePdfUrl && !effectiveCoverPdfUrl && !resumeTextFallback) return 0;
 
     // Pierces Shadow DOM (e.g. SmartRecruiters <spl-dropzone> / <spl-file-picker>)
     const filterDocFileInputs = (root) =>
@@ -581,7 +584,7 @@
     // "Choose an option to apply: Copy & Paste | From Device").
     // If no <input type="file"> is mounted yet and a visible navigation link for "From Device" / "Upload Resume"
     // exists, click it once so the upload step renders and we can attach the tailored PDF automatically.
-    if (!fileInputs.length && job.resume_pdf_url && !uploadedKindsForHref.has('resume_method_clicked')) {
+    if (!fileInputs.length && effectiveResumePdfUrl && !uploadedKindsForHref.has('resume_method_clicked')) {
       const methodLinks = querySelectorAllDeep('a[href], button, [role="button"]', scopeRoot).filter((el) => {
         if (!isVisible(el)) return false;
         if (el.closest && el.closest('#jobpulse-native-hud')) return false;
@@ -607,6 +610,7 @@
     }
 
     let resumeInput = null;
+    let resumeContainer = null;
     let coverInput = null;
     let coverContainer = null;
     const hasCoverTextarea = Boolean(
@@ -622,7 +626,7 @@
       // Prefer semantic field wrappers first; otherwise walk up to the largest ancestor that still
       // owns ONLY this single file input (handles ZipRecruiter/React dropzones & hidden Jobvite wrappers).
       let container =
-        closestDeep(inp, '.ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
+        closestDeep(inp, '.file-upload, .ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
       if (!container) {
         let cur = getParentDeep(inp);
         let best = cur;
@@ -661,10 +665,14 @@
         coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
       } else if ((ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
         resumeInput = inp;
+        resumeContainer = container;
       }
     }
     if (!resumeInput && fileInputs.length > 0) {
       resumeInput = fileInputs.find((i) => i !== coverInput) || null;
+      if (resumeInput) {
+        resumeContainer = closestDeep(resumeInput, '.file-upload, .ant-form-item, .field, .form-group, fieldset') || getParentDeep(resumeInput);
+      }
     }
 
     async function buildPdfDataTransfer(pdfUrl, filename) {
@@ -689,39 +697,84 @@
       } catch (_) {}
     }
 
-    async function setPdf(inputEl, pdfUrl, filename, kind, dropzoneEl = null) {
-      if (!inputEl || !pdfUrl) return false;
-      syncPerHrefState();
-      // Never re-upload the same resume on the same page!
-      // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
-      // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
-      if (kind === 'resume' && uploadedKindsForHref.has(kind)) return false;
-      if (inputEl.__jpUploaded) return false;
-      if (inputEl.files && inputEl.files.length > 0) return false;
-      const dt = await buildPdfDataTransfer(pdfUrl, filename);
-      if (!dt) return false;
-      inputEl.files = dt.files;
-      inputEl.__jpUploaded = true;
-      if (kind) uploadedKindsForHref.add(kind);
+    function isUploadConfirmedInContainer(containerEl, filename) {
+      if (!containerEl) return true;
+      const txt = (containerEl.innerText || containerEl.textContent || '').toLowerCase();
+      const baseName = (filename || '').toLowerCase();
+      if (baseName && txt.includes(baseName)) return true;
+      if (/\.(pdf|docx?|rtf)\b/.test(txt) && !/accepted file types/i.test(txt.replace(/accepted file types:[^\n]*/i, ''))) {
+        return true;
+      }
+      // Greenhouse React renders .file-upload__filename or a Remove/Delete button once a file is accepted
+      if (containerEl.querySelector?.('.file-upload__filename, [class*="filename"], [aria-label*="remove" i], [aria-label*="delete" i], button[class*="remove" i]')) {
+        return true;
+      }
+      return false;
+    }
+
+    function applyFilesToInput(inputEl, dt) {
+      const tracker = inputEl._valueTracker;
+      if (tracker && typeof tracker.setValue === 'function') {
+        try { tracker.setValue(''); } catch (_) {}
+      }
+      const filesSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'files')?.set;
+      if (filesSetter) {
+        try { filesSetter.call(inputEl, dt.files); } catch (_) { inputEl.files = dt.files; }
+      } else {
+        inputEl.files = dt.files;
+      }
       inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       inputEl.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       const host = getShadowHost(inputEl);
       if (host) {
         host.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       }
-      // If React dropzone still shows "Click here to upload a file", also trigger synthetic DragEvent('drop')
-      if (dropzoneEl) {
-        await sleep(300);
-        const stillEmpty = /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || '');
-        if (stillEmpty) {
-          dispatchDropOnZone(dropzoneEl, dt);
-        }
-      }
-      return true;
     }
 
-    if (resumeInput && job.resume_pdf_url) {
-      if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf', 'resume')) uploaded++;
+    async function setPdf(inputEl, pdfUrl, filename, kind, dropzoneEl = null) {
+      if (!inputEl || !pdfUrl) return false;
+      syncPerHrefState();
+      const isGhFileUpload = Boolean(dropzoneEl?.classList?.contains('file-upload'));
+      // Never re-upload the same resume on the same page once confirmed!
+      // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
+      // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
+      if (kind === 'resume' && uploadedKindsForHref.has(kind)) {
+        if (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+      }
+      if (inputEl.__jpUploaded) {
+        if (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+      }
+      if (inputEl.files && inputEl.files.length > 0 && (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename))) {
+        return false;
+      }
+      const dt = await buildPdfDataTransfer(pdfUrl, filename);
+      if (!dt) return false;
+
+      applyFilesToInput(inputEl, dt);
+
+      // If React dropzone or SSR-hydrated Greenhouse .file-upload missed the first change event,
+      // wait briefly and retry once (plus synthetic drop fallback for React dropzones).
+      if (dropzoneEl) {
+        await sleep(450);
+        const confirmed = isUploadConfirmedInContainer(dropzoneEl, filename);
+        const stillEmpty = !confirmed && (isGhFileUpload || /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || ''));
+        if (stillEmpty) {
+          applyFilesToInput(inputEl, dt);
+          dispatchDropOnZone(dropzoneEl, dt);
+          await sleep(250);
+        }
+      }
+
+      const finalConfirmed = !isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename);
+      if (finalConfirmed) {
+        inputEl.__jpUploaded = true;
+        if (kind) uploadedKindsForHref.add(kind);
+      }
+      return finalConfirmed;
+    }
+
+    if (resumeInput && effectiveResumePdfUrl) {
+      if (await setPdf(resumeInput, effectiveResumePdfUrl, effectiveResumeFilename, 'resume', resumeContainer)) uploaded++;
     } else if (!resumeInput && resumeTextFallback && !uploadedKindsForHref.has('resume_paste')) {
       // Fallback for "Copy & Paste" resume textareas (e.g. Avature Copy & Paste resume step)
       const resumeTa = querySelectorAllDeep('textarea', scopeRoot).find((ta) => {
@@ -735,12 +788,12 @@
         uploaded++;
       }
     }
-    if (coverInput && job.cover_letter_pdf_url && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
-      if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover', coverContainer)) uploaded++;
+    if (coverInput && effectiveCoverPdfUrl && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
+      if (await setPdf(coverInput, effectiveCoverPdfUrl, job?.cover_letter_filename || 'Cover_Letter.pdf', 'cover', coverContainer)) uploaded++;
     }
 
     // Fallback: ZipRecruiter / React dropzone without a mounted <input type="file"> inside the modal
-    if (!coverInput && job.cover_letter_pdf_url) {
+    if (!coverInput && effectiveCoverPdfUrl) {
       const dropzones = querySelectorAllDeep('div, button, label, section', scopeRoot).filter((el) => {
         if (!isVisible(el) || el.__jpDropTried) return false;
         const txt = (el.innerText || '').trim();
@@ -1384,7 +1437,13 @@
     //    triggers a loading scrim & auto-fills/re-renders fields; doing this ONCE and waiting for the scrim
     //    to clear prevents the ATS parser from overwriting Address/Zip fields we fill next!
     syncPerHrefState();
-    const filesAttached = await attachFiles(job, scopeRoot, ctxData.profile || null);
+    let filesAttached = await attachFiles(
+      job,
+      scopeRoot,
+      ctxData.profile || null,
+      ctxData.default_resume_pdf_url || null,
+      ctxData.default_resume_filename || 'Resume.pdf'
+    );
     if (filesAttached > 0) {
       await waitForOverlayToClear(6000, 750);
     }
@@ -2081,7 +2140,25 @@
       }
     }
 
-    // Add files attached in Step 0 to total count
+    // Post-hydration verification for SSR React boards (e.g. Greenhouse job-boards.greenhouse.io):
+    // If Step 0 ran before React hydrated file-input listeners, retry attachFiles once now that fields have settled.
+    if (filesAttached === 0) {
+      const hasUnattachedGhUpload = querySelectorAllDeep('.file-upload input[type="file"]', scopeRoot).some(
+        (inp) => !inp.__jpUploaded
+      );
+      if (hasUnattachedGhUpload) {
+        const retryAttached = await attachFiles(
+          job,
+          scopeRoot,
+          ctxData.profile || null,
+          ctxData.default_resume_pdf_url || null,
+          ctxData.default_resume_filename || 'Resume.pdf'
+        );
+        filesAttached += retryAttached;
+      }
+    }
+
+    // Add files attached in Step 0 (and post-hydration retry) to total count
     filledCount += filesAttached;
 
     // Mark all currently mounted controls & groups as seen (both by node reference AND by stable signature)
@@ -2705,9 +2782,21 @@
     }
   }
 
+  function resetRetryableNodeState() {
+    querySelectorAllDeep('*').forEach((node) => {
+      if (node.__jpComboTried) delete node.__jpComboTried;
+      if (node.__jpUploaded) delete node.__jpUploaded;
+      if (node.__jpDropTried) delete node.__jpDropTried;
+    });
+    uploadedKindsForHref.delete('resume');
+    uploadedKindsForHref.delete('cover');
+    uploadedKindsForHref.delete('resume_method_clicked');
+    uploadedKindsForHref.delete('resume_paste');
+  }
+
   // Expose direct trigger hook for multi-frame chrome.scripting.executeScript from popup.js
   window.__jobPulseTriggerAutofill = () => {
-    querySelectorAllDeep('*').forEach((node) => { if (node.__jpComboTried) delete node.__jpComboTried; });
+    resetRetryableNodeState();
     return initOnPage(true);
   };
 
@@ -2763,7 +2852,7 @@
           return false;
         }
       }
-      querySelectorAllDeep('*').forEach((node) => { if (node.__jpComboTried) delete node.__jpComboTried; });
+      resetRetryableNodeState();
       initOnPage(true)
         .then((res) => sendResponse(res))
         .catch((e) => sendResponse({ ok: false, error: String(e) }));
