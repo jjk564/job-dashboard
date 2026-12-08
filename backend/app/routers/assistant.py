@@ -802,6 +802,26 @@ async def get_active_autofill(
             if cl_doc:
                 cover_text = cl_doc.content
 
+        resume_text = ""
+        res_txt_path = files.get("resume_txt") or files.get("resume_md")
+        if res_txt_path and os.path.exists(res_txt_path):
+            try:
+                resume_text = Path(res_txt_path).read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if not resume_text:
+            rdoc_res = await db.execute(
+                select(TailoredDocument)
+                .where(TailoredDocument.job_id == job_obj.id, TailoredDocument.doc_type == "tailored_resume")
+                .order_by(TailoredDocument.created_at.desc())
+                .limit(1)
+            )
+            r_doc = rdoc_res.scalars().first()
+            if r_doc and r_doc.content:
+                resume_text = r_doc.content.strip()
+        if not resume_text:
+            resume_text = (profile_dict.get("master_resume_text") or "").strip()
+
         j_dict = job_obj.to_dict()
         res_pdf_path = files.get("resume_pdf") or files.get("legacy_resume_pdf")
         cl_pdf_path = files.get("cover_letter_pdf") or files.get("legacy_cover_letter_pdf")
@@ -816,6 +836,7 @@ async def get_active_autofill(
             "status": job_obj.status,
             "bot_traps": j_dict.get("bot_traps") or [],
             "answers": j_dict.get("answers") or [],
+            "resume_text": resume_text,
             "cover_letter_text": cover_text,
             "resume_filename": os.path.basename(res_pdf_path) if res_pdf_path else "Resume.pdf",
             "cover_letter_filename": os.path.basename(cl_pdf_path) if cl_pdf_path else "Cover_Letter.pdf",

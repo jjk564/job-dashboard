@@ -206,6 +206,21 @@ def fill_contact_and_uploads(
         try:
             file_inputs = target.locator('input[type="file"]')
             total_files = file_inputs.count()
+            # Avature / multi-step resume-method chooser (e.g. "Choose an option to apply: Copy & Paste | From Device")
+            if total_files == 0 and resume_pdf and os.path.exists(resume_pdf):
+                try:
+                    method_btn = target.locator(
+                        "a:has-text('From Device'):visible, button:has-text('From Device'):visible, "
+                        "a:has-text('Upload from Device'):visible, button:has-text('Upload from Device'):visible, "
+                        "a:has-text('Upload Resume'):visible, button:has-text('Upload Resume'):visible"
+                    ).first
+                    if method_btn.count() > 0:
+                        method_btn.click(timeout=2500)
+                        time.sleep(1.0)
+                        file_inputs = target.locator('input[type="file"]')
+                        total_files = file_inputs.count()
+                except Exception as method_err:
+                    logger.debug(f"Resume method chooser click skipped: {method_err}")
             logger.debug(f"Detected {total_files} file inputs on application page")
 
             resume_inp = None

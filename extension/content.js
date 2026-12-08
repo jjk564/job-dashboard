@@ -557,9 +557,10 @@
     try { el.blur(); } catch (_) {}
   }
 
-  async function attachFiles(job, scopeRoot = document) {
+  async function attachFiles(job, scopeRoot = document, profile = null) {
     let uploaded = 0;
-    if (!job || (!job.resume_pdf_url && !job.cover_letter_pdf_url)) return 0;
+    const resumeTextFallback = (job?.resume_text || profile?.master_resume_text || '').trim();
+    if (!job || (!job.resume_pdf_url && !job.cover_letter_pdf_url && !resumeTextFallback)) return 0;
 
     // Pierces Shadow DOM (e.g. SmartRecruiters <spl-dropzone> / <spl-file-picker>)
     const filterDocFileInputs = (root) =>
@@ -574,6 +575,35 @@
     let fileInputs = filterDocFileInputs(scopeRoot);
     if (!fileInputs.length && scopeRoot !== document) {
       fileInputs = filterDocFileInputs(document);
+    }
+
+    // Avature / multi-step resume-method chooser (e.g. jackhenry.avature.net/careers/ApplicationMethods:
+    // "Choose an option to apply: Copy & Paste | From Device").
+    // If no <input type="file"> is mounted yet and a visible navigation link for "From Device" / "Upload Resume"
+    // exists, click it once so the upload step renders and we can attach the tailored PDF automatically.
+    if (!fileInputs.length && job.resume_pdf_url && !uploadedKindsForHref.has('resume_method_clicked')) {
+      const methodLinks = querySelectorAllDeep('a[href], button, [role="button"]', scopeRoot).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (el.closest && el.closest('#jobpulse-native-hud')) return false;
+        const txt = cleanCandidateLabel(el.innerText || el.textContent || el.getAttribute('aria-label') || '').toLowerCase();
+        return /^(from device|upload from device|upload resume|upload your resume|upload cv|autofill with resume)$/.test(txt);
+      });
+      const navLink = methodLinks.find((el) => {
+        if (el.tagName !== 'A') return false;
+        const href = (el.getAttribute('href') || '').trim();
+        return Boolean(href && href !== '#' && !href.toLowerCase().startsWith('javascript:'));
+      });
+      if (navLink) {
+        uploadedKindsForHref.add('resume_method_clicked');
+        try {
+          navLink.click();
+          await sleep(900);
+          fileInputs = filterDocFileInputs(scopeRoot);
+          if (!fileInputs.length && scopeRoot !== document) {
+            fileInputs = filterDocFileInputs(document);
+          }
+        } catch (_) {}
+      }
     }
 
     let resumeInput = null;
@@ -692,6 +722,18 @@
 
     if (resumeInput && job.resume_pdf_url) {
       if (await setPdf(resumeInput, job.resume_pdf_url, job.resume_filename || 'Resume.pdf', 'resume')) uploaded++;
+    } else if (!resumeInput && resumeTextFallback && !uploadedKindsForHref.has('resume_paste')) {
+      // Fallback for "Copy & Paste" resume textareas (e.g. Avature Copy & Paste resume step)
+      const resumeTa = querySelectorAllDeep('textarea', scopeRoot).find((ta) => {
+        if (!isVisible(ta) || (ta.value || '').trim()) return false;
+        const sig = `${ta.id} ${ta.name} ${ta.placeholder} ${extractLabel(ta)}`.toLowerCase();
+        return (sig.includes('resume') || sig.includes('résumé') || /\bcv\b/.test(sig) || sig.includes('paste')) && !sig.includes('cover');
+      });
+      if (resumeTa) {
+        setNativeValue(resumeTa, resumeTextFallback);
+        uploadedKindsForHref.add('resume_paste');
+        uploaded++;
+      }
     }
     if (coverInput && job.cover_letter_pdf_url && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
       if (await setPdf(coverInput, job.cover_letter_pdf_url, job.cover_letter_filename || 'Cover_Letter.pdf', 'cover', coverContainer)) uploaded++;
@@ -1342,7 +1384,7 @@
     //    triggers a loading scrim & auto-fills/re-renders fields; doing this ONCE and waiting for the scrim
     //    to clear prevents the ATS parser from overwriting Address/Zip fields we fill next!
     syncPerHrefState();
-    const filesAttached = await attachFiles(job, scopeRoot);
+    const filesAttached = await attachFiles(job, scopeRoot, ctxData.profile || null);
     if (filesAttached > 0) {
       await waitForOverlayToClear(6000, 750);
     }
@@ -2637,7 +2679,7 @@
       // In the top frame, if 0 fields were found AND an embedded ATS iframe (e.g. Databricks Greenhouse embed)
       // exists on the page, let that iframe fill the form & show the HUD without showing a competing 0-field HUD.
       const hasEmbeddedAtsIframe = !IS_IFRAME && Array.from(document.querySelectorAll('iframe[src]')).some((f) =>
-        /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com)/i.test(f.getAttribute('src') || '')
+        /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com|avature\.net)/i.test(f.getAttribute('src') || '')
       );
       if (IS_IFRAME) {
         if (fillResult.totalControls > 0 || fillResult.filledCount > 0) {
@@ -2701,7 +2743,10 @@
     const newCombos = querySelectorAllDeep('.ant-select, input.select__input, .select__control input[role="combobox"], spl-select, spl-dropdown, ukg-select, ukg-dropdown, div[role="combobox"], button[role="combobox"]', scope).filter(
       (el) => isControlOrHostVisible(el) && isGenuinelyNew(el) && !(el.closest && el.closest('#jobpulse-native-hud')) && !isNonFormChromeControl(el) && !isSiteSearchBarInput(el)
     );
-    return (newInputs.length + newRadios.length + newCombos.length) > 0;
+    const newFileInputs = querySelectorAllDeep('input[type="file"]', scope).filter(
+      (el) => !el.__jpUploaded && (!el.files || el.files.length === 0) && !uploadedKindsForHref.has('resume') && !(el.closest && el.closest('#jobpulse-native-hud'))
+    );
+    return (newInputs.length + newRadios.length + newCombos.length + newFileInputs.length) > 0;
   }
 
   // Allow manual trigger from Extension popup on ANY page (and cross-origin ATS iframes!)
@@ -2711,7 +2756,7 @@
       // let the embedded ATS iframe's content script handle the message and sendResponse back to popup.js!
       if (!IS_IFRAME) {
         const hasEmbeddedAts = Array.from(document.querySelectorAll('iframe[src]')).some((f) =>
-          /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com)/i.test(f.getAttribute('src') || '')
+          /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|bamboohr\.com|icims\.com|jobvite\.com|smartrecruiters\.com|breezy\.hr|recruitee\.com|dover\.com|pinpointhq\.com|avature\.net)/i.test(f.getAttribute('src') || '')
         );
         const topControls = collectVisibleFormControls();
         if (hasEmbeddedAts && topControls.length === 0) {
