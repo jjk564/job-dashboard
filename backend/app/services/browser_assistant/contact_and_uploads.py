@@ -264,14 +264,22 @@ def fill_contact_and_uploads(
                             if (t) container += ' ' + t;
                             cur = cur.parentElement;
                         }
-                        return { id, name, aria, accept, isImageOnly, container: container.toLowerCase() };
+                        const dataUi = (el.getAttribute('data-ui') || (uiEl ? uiEl.getAttribute('data-ui') : '') || '').toLowerCase();
+                        return { id, name, aria, accept, dataUi, isImageOnly, container: container.toLowerCase() };
                     }""")
                     meta_list.append({"index": idx, "locator": el, **meta})
 
                 # Exclude image/avatar uploads from candidate document consideration
-                doc_inputs = [m for m in meta_list if not m["isImageOnly"] and not any(k in m["container"] for k in ("avatar", "headshot"))]
+                doc_inputs = [m for m in meta_list if not m["isImageOnly"] and m.get("dataUi") not in ("avatar", "photo") and not any(k in m["container"] for k in ("avatar", "headshot"))]
                 if not doc_inputs:
                     doc_inputs = meta_list
+
+                # Phase 0: Explicit data-ui="resume" / data-ui="cover_letter" (Workable mandatory field vs top Autofill banner)
+                for m in doc_inputs:
+                    if m.get("dataUi") == "resume" and resume_inp is None:
+                        resume_inp = m["locator"]
+                    elif m.get("dataUi") == "cover_letter" and cover_inp is None and not has_cover_textarea:
+                        cover_inp = m["locator"]
 
                 # Phase 1: Semantic matching via keywords
                 for m in doc_inputs:

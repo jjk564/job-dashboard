@@ -621,12 +621,21 @@
       })
     );
 
+    // If an explicit mandatory resume input exists (e.g. Workable input[data-ui="resume"]),
+    // never let Workable's top "Autofill application" parser widget steal resumeInput!
+    const explicitResumeInp = fileInputs.find((inp) => (inp.getAttribute('data-ui') || '').toLowerCase() === 'resume');
+
     for (const inp of fileInputs) {
+      const dataUi = (inp.getAttribute('data-ui') || closestDeep(inp, '[data-ui]')?.getAttribute('data-ui') || '').toLowerCase();
+      if (dataUi === 'avatar' || dataUi === 'photo') continue;
+      if (explicitResumeInp && inp !== explicitResumeInp && (dataUi.includes('autofill') || dataUi.includes('import'))) {
+        continue;
+      }
       const host = getShadowHost(inp);
       // Prefer semantic field wrappers first; otherwise walk up to the largest ancestor that still
       // owns ONLY this single file input (handles ZipRecruiter/React dropzones & hidden Jobvite wrappers).
       let container =
-        closestDeep(inp, '.file-upload, .ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
+        closestDeep(inp, '.file-upload, [data-ui="resume"], [data-ui="cover_letter"], .ant-form-item, [data-testid*="field"], .application-question, .field, .form-group, fieldset, spl-dropzone, spl-file-picker');
       if (!container) {
         let cur = getParentDeep(inp);
         let best = cur;
@@ -658,12 +667,13 @@
         }
       }
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
-      const isCoverCtx = ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
+      if (explicitResumeInp && inp !== explicitResumeInp && /autofill\s+application|import\s+your\s+resume/i.test(ctx)) continue;
+      const isCoverCtx = dataUi === 'cover_letter' || ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
       if (isCoverCtx && !coverInput) {
         coverInput = inp;
         coverContainer = container;
         coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
-      } else if ((ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
+      } else if ((dataUi === 'resume' || ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
         resumeInput = inp;
         resumeContainer = container;
       }
@@ -700,9 +710,16 @@
     function isUploadConfirmedInContainer(containerEl, filename) {
       if (!containerEl) return true;
       const txt = (containerEl.innerText || containerEl.textContent || '').toLowerCase();
+      if (/please complete this mandatory field|this field is required|upload failed|error uploading/i.test(txt)) {
+        return false;
+      }
       const baseName = (filename || '').toLowerCase();
       if (baseName && txt.includes(baseName)) return true;
-      if (/\.(pdf|docx?|rtf)\b/.test(txt) && !/accepted file types/i.test(txt.replace(/accepted file types:[^\n]*/i, ''))) {
+      // Strip helper lines mentioning file extensions ("Accepted file types: pdf...", ".pdf, .doc...") before checking for an uploaded filename
+      const cleanedTxt = txt
+        .replace(/accepted file types:[^\n]*/gi, '')
+        .replace(/following formats:[^\n]*/gi, '');
+      if (/[a-z0-9_-]+\.(pdf|docx?|rtf)\b/i.test(cleanedTxt)) {
         return true;
       }
       // Greenhouse React renders .file-upload__filename or a Remove/Delete button once a file is accepted
@@ -735,16 +752,22 @@
       if (!inputEl || !pdfUrl) return false;
       syncPerHrefState();
       const isGhFileUpload = Boolean(dropzoneEl?.classList?.contains('file-upload'));
+      const isWorkableUpload = Boolean(
+        (inputEl.getAttribute('data-ui') || '').toLowerCase() === 'resume'
+        || (inputEl.getAttribute('data-ui') || '').toLowerCase() === 'cover_letter'
+        || window.location.hostname.includes('workable.com')
+      );
+      const isVerifiableBox = isGhFileUpload || isWorkableUpload;
       // Never re-upload the same resume on the same page once confirmed!
       // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
       // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
       if (kind === 'resume' && uploadedKindsForHref.has(kind)) {
-        if (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
       }
       if (inputEl.__jpUploaded) {
-        if (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
       }
-      if (inputEl.files && inputEl.files.length > 0 && (!isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename))) {
+      if (inputEl.files && inputEl.files.length > 0 && (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename))) {
         return false;
       }
       const dt = await buildPdfDataTransfer(pdfUrl, filename);
@@ -752,26 +775,26 @@
 
       applyFilesToInput(inputEl, dt);
 
-      // If React dropzone or SSR-hydrated Greenhouse .file-upload missed the first change event,
+      // If React dropzone, Workable box, or SSR-hydrated Greenhouse .file-upload missed the first change event,
       // wait briefly and retry once (plus synthetic drop fallback for React dropzones).
       const needsDropzoneCheck = Boolean(
         dropzoneEl && (
-          isGhFileUpload
-          || /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || '')
+          isVerifiableBox
+          || /click here to upload|upload a file|this field is required|please complete this mandatory field/i.test(dropzoneEl.innerText || '')
         )
       );
       if (needsDropzoneCheck) {
-        await sleep(300);
+        await sleep(350);
         const confirmed = isUploadConfirmedInContainer(dropzoneEl, filename);
-        const stillEmpty = !confirmed && (isGhFileUpload || /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || ''));
+        const stillEmpty = !confirmed && (isVerifiableBox || /click here to upload|upload a file|this field is required|please complete this mandatory field/i.test(dropzoneEl.innerText || ''));
         if (stillEmpty) {
           applyFilesToInput(inputEl, dt);
           dispatchDropOnZone(dropzoneEl, dt);
-          await sleep(150);
+          await sleep(200);
         }
       }
 
-      const finalConfirmed = !isGhFileUpload || isUploadConfirmedInContainer(dropzoneEl, filename);
+      const finalConfirmed = !isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename) || Boolean(inputEl.files && inputEl.files.length > 0);
       if (finalConfirmed) {
         inputEl.__jpUploaded = true;
         if (kind) uploadedKindsForHref.add(kind);
@@ -2759,9 +2782,21 @@
       async () => {
         refillBtn.textContent = 'Filling...';
         uploadedKindsForHref.delete('cover');
+        // Unlock resume upload on Re-Fill if the page shows a missing-file error or is on Greenhouse/Workable
+        const bodyTxt = (document.body?.innerText || '').toLowerCase();
+        if (
+          /please complete this mandatory field|this field is required/i.test(bodyTxt)
+          || /(workable\.com|greenhouse\.io|avature\.net)/i.test(window.location.hostname)
+        ) {
+          uploadedKindsForHref.delete('resume');
+          querySelectorAllDeep('input[type="file"]').forEach((inp) => {
+            if (inp.__jpUploaded) delete inp.__jpUploaded;
+          });
+        }
         querySelectorAllDeep('*').forEach((node) => {
           if (node.__jpComboTried) delete node.__jpComboTried;
           if (node.__jpDropTried) delete node.__jpDropTried;
+          if (node.__jpSkillsFilled) delete node.__jpSkillsFilled;
         });
         const freshCtx = await sendBg({ type: 'GET_ACTIVE_AUTOFILL', url: window.location.href, force: true });
         const useCtx = (freshCtx.ok && freshCtx.data) ? freshCtx.data : ctxData;

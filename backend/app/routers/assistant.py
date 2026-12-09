@@ -1117,10 +1117,9 @@ async def download_profile_master_resume_pdf(db: AsyncSession = Depends(get_db))
     files = export_application_files(
         job_id=0,
         company="General",
-        title=profile_dict.get("title") or "Software Engineer",
-        resume_md=master_text,
-        cover_letter_md="",
-        qa_bundle=[],
+        job_title=profile_dict.get("title") or "Software Engineer",
+        resume_markdown=master_text,
+        cover_letter_markdown="",
         candidate_name=profile_dict.get("full_name") or "",
     )
     path_str = files.get("resume_pdf") or files.get("legacy_resume_pdf")
