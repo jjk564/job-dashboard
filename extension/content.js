@@ -674,9 +674,14 @@
       if (!container) {
         let cur = getParentDeep(inp);
         let best = cur;
-        for (let k = 0; k < 8 && cur && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(cur.tagName); k++) {
+        for (let k = 0; k < 8 && cur && !['FORM', 'BODY', 'MAIN', 'SECTION', 'HTML'].includes(cur.tagName); k++) {
+          const curDataUi = (cur.getAttribute?.('data-ui') || '').toLowerCase();
+          if (curDataUi === 'section' || curDataUi === 'section-fields') break;
           const countInCur = querySelectorAllDeep('input[type="file"]', cur).length;
           if (countInCur > 1) break;
+          // Stop before merging with other non-file form controls (e.g. a Cover Letter textarea at the top of Workable's Details section!)
+          const otherControls = querySelectorAllDeep('input:not([type="file"]):not([type="hidden"]), textarea, select', cur).length;
+          if (otherControls > 0) break;
           best = cur;
           cur = getParentDeep(cur);
         }
@@ -693,8 +698,11 @@
       // If inner container only had "Click here to upload a file", check up to 2 outer wrappers for document labels
       if (!hasDocKeyword(ctx) && container) {
         let p = getParentDeep(container);
-        for (let step = 0; step < 2 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); step++) {
+        for (let step = 0; step < 2 && p && !['FORM', 'BODY', 'MAIN', 'SECTION', 'HTML'].includes(p.tagName); step++) {
+          const pDataUi = (p.getAttribute?.('data-ui') || '').toLowerCase();
+          if (pDataUi === 'section' || pDataUi === 'section-fields') break;
           if (querySelectorAllDeep('input[type="file"]', p).length > 1) break;
+          if (querySelectorAllDeep('input:not([type="file"]):not([type="hidden"]), textarea, select', p).length > 0) break;
           const pTxt = (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260).toLowerCase();
           if (hasDocKeyword(pTxt)) {
             ctx += ` ${pTxt}`;
