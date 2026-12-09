@@ -847,6 +847,8 @@ async def get_active_autofill(
     has_master_resume = bool((profile_dict.get("master_resume_text") or "").strip())
     full_name_slug = re.sub(r"[^A-Za-z0-9]+", "_", (profile_dict.get("full_name") or "").strip()).strip("_")
     default_resume_filename = f"{full_name_slug}_Resume.pdf" if full_name_slug else "Resume.pdf"
+    refs_pdf_path = Path(__file__).resolve().parents[2] / "generated_packets" / "Justin_Kilpatrick_References.pdf"
+    has_refs_pdf = refs_pdf_path.exists()
 
     return {
         "matched": job_payload is not None,
@@ -855,6 +857,8 @@ async def get_active_autofill(
         "job": job_payload,
         "default_resume_pdf_url": "/api/assistant/profile/resume-pdf" if has_master_resume else None,
         "default_resume_filename": default_resume_filename,
+        "references_pdf_url": "/api/assistant/profile/references-pdf" if has_refs_pdf else None,
+        "references_filename": f"{full_name_slug}_References.pdf" if full_name_slug else "References.pdf",
         "queue": {
             "is_speed_run": len(q_jobs) > 1,
             "index": matched_idx,
@@ -1130,4 +1134,17 @@ async def download_profile_master_resume_pdf(db: AsyncSession = Depends(get_db))
         path=path_str,
         media_type="application/pdf",
         filename=os.path.basename(path_str),
+    )
+
+
+@router.get("/profile/references-pdf")
+async def download_profile_references_pdf():
+    """Serves the local gitignored References PDF (if present) for ATS references upload fields."""
+    refs_path = Path(__file__).resolve().parents[2] / "generated_packets" / "Justin_Kilpatrick_References.pdf"
+    if not refs_path.exists():
+        raise HTTPException(status_code=404, detail="References PDF not generated yet")
+    return FileResponse(
+        path=str(refs_path),
+        media_type="application/pdf",
+        filename=refs_path.name,
     )

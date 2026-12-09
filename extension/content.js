@@ -557,13 +557,21 @@
     try { el.blur(); } catch (_) {}
   }
 
-  async function attachFiles(job, scopeRoot = document, profile = null, defaultResumePdfUrl = null, defaultResumeFilename = 'Resume.pdf') {
+  async function attachFiles(
+    job,
+    scopeRoot = document,
+    profile = null,
+    defaultResumePdfUrl = null,
+    defaultResumeFilename = 'Resume.pdf',
+    referencesPdfUrl = null,
+    referencesFilename = 'References.pdf'
+  ) {
     let uploaded = 0;
     const effectiveResumePdfUrl = job?.resume_pdf_url || defaultResumePdfUrl || null;
     const effectiveResumeFilename = job?.resume_filename || defaultResumeFilename || 'Resume.pdf';
     const effectiveCoverPdfUrl = job?.cover_letter_pdf_url || null;
     const resumeTextFallback = (job?.resume_text || profile?.master_resume_text || '').trim();
-    if (!effectiveResumePdfUrl && !effectiveCoverPdfUrl && !resumeTextFallback) return 0;
+    if (!effectiveResumePdfUrl && !effectiveCoverPdfUrl && !referencesPdfUrl && !resumeTextFallback) return 0;
 
     // Pierces Shadow DOM (e.g. SmartRecruiters <spl-dropzone> / <spl-file-picker>)
     const filterDocFileInputs = (root) =>
@@ -613,6 +621,8 @@
     let resumeContainer = null;
     let coverInput = null;
     let coverContainer = null;
+    let referencesInput = null;
+    let referencesContainer = null;
     const hasCoverTextarea = Boolean(
       querySelectorAllDeep('textarea', scopeRoot).find((ta) => {
         if (!isVisible(ta)) return false;
@@ -668,8 +678,12 @@
       }
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
       if (explicitResumeInp && inp !== explicitResumeInp && /autofill\s+application|import\s+your\s+resume/i.test(ctx)) continue;
+      const isRefsCtx = /\breferences?\b/.test(ctx) && !ctx.includes('resume') && !ctx.includes('cover');
       const isCoverCtx = dataUi === 'cover_letter' || ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
-      if (isCoverCtx && !coverInput) {
+      if (isRefsCtx && !referencesInput) {
+        referencesInput = inp;
+        referencesContainer = container;
+      } else if (isCoverCtx && !coverInput) {
         coverInput = inp;
         coverContainer = container;
         coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
@@ -679,7 +693,7 @@
       }
     }
     if (!resumeInput && fileInputs.length > 0) {
-      resumeInput = fileInputs.find((i) => i !== coverInput) || null;
+      resumeInput = fileInputs.find((i) => i !== coverInput && i !== referencesInput) || null;
       if (resumeInput) {
         resumeContainer = closestDeep(resumeInput, '.file-upload, .ant-form-item, .field, .form-group, fieldset') || getParentDeep(resumeInput);
       }
@@ -819,6 +833,9 @@
     }
     if (coverInput && effectiveCoverPdfUrl && (!hasCoverTextarea || coverInput.__jpIsRequired)) {
       if (await setPdf(coverInput, effectiveCoverPdfUrl, job?.cover_letter_filename || 'Cover_Letter.pdf', 'cover', coverContainer)) uploaded++;
+    }
+    if (referencesInput && referencesPdfUrl) {
+      if (await setPdf(referencesInput, referencesPdfUrl, referencesFilename || 'References.pdf', 'references', referencesContainer)) uploaded++;
     }
 
     // Fallback: ZipRecruiter / React dropzone without a mounted <input type="file"> inside the modal
@@ -1606,7 +1623,9 @@
       scopeRoot,
       ctxData.profile || null,
       ctxData.default_resume_pdf_url || null,
-      ctxData.default_resume_filename || 'Resume.pdf'
+      ctxData.default_resume_filename || 'Resume.pdf',
+      ctxData.references_pdf_url || null,
+      ctxData.references_filename || 'References.pdf'
     );
     if (filesAttached > 0) {
       await waitForOverlayToClear(6000, 750);
@@ -2316,7 +2335,9 @@
           scopeRoot,
           ctxData.profile || null,
           ctxData.default_resume_pdf_url || null,
-          ctxData.default_resume_filename || 'Resume.pdf'
+          ctxData.default_resume_filename || 'Resume.pdf',
+          ctxData.references_pdf_url || null,
+          ctxData.references_filename || 'References.pdf'
         );
         filesAttached += retryAttached;
       }
@@ -2782,6 +2803,7 @@
       async () => {
         refillBtn.textContent = 'Filling...';
         uploadedKindsForHref.delete('cover');
+        uploadedKindsForHref.delete('references');
         // Unlock resume upload on Re-Fill if the page shows a missing-file error or is on Greenhouse/Workable
         const bodyTxt = (document.body?.innerText || '').toLowerCase();
         if (
@@ -2967,6 +2989,7 @@
     });
     uploadedKindsForHref.delete('resume');
     uploadedKindsForHref.delete('cover');
+    uploadedKindsForHref.delete('references');
     uploadedKindsForHref.delete('resume_method_clicked');
     uploadedKindsForHref.delete('resume_paste');
   }
