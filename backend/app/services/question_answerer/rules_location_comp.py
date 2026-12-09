@@ -307,6 +307,19 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
         }
 
     # 6. Compensation & Salary Expectations
+    # Distinguish "Is required rate hourly or annually?" / pay frequency dropdowns BEFORE numeric salary rules!
+    if any(k in q for k in (
+        "hourly or annual", "hourly or annually", "hourly or salary",
+        "annual or hourly", "annually or hourly", "pay frequency", "pay period", "rate type",
+    )) or ("hourly" in q and ("annual" in q or "yearly" in q or "salary" in q)):
+        opt = _match_option(options, ["annually", "annual", "yearly", "salary", "per year", "year"])
+        return {
+            "question": q_raw,
+            "answer": opt or "Annually",
+            "category": "compensation",
+            "confidence": "high",
+        }
+
     if any(k in q for k in ("salary expectations align", "align with the posted salary", "within the posted salary", "posted salary range", "salary expectations within", "comfortable with the salary", "comfortable with the compensation")):
         opt = _match_option(options, ["yes", "align", "agree"])
         return {
@@ -319,7 +332,8 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
     if any(k in q for k in (
         "salary", "compensation", "pay expectation", "desired pay", "hourly rate",
         "annual base", "expected pay", "base pay", "expect to be paid", "expected to be paid",
-        "be paid", "pay range",
+        "be paid", "pay range", "pay rate", "required pay", "required rate", "desired rate",
+        "expected rate", "rate of pay", "wage",
     )):
         if is_yes_no_options:
             opt_yn = _match_option(options, ["yes", "acceptable", "agree"])
@@ -337,13 +351,13 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
             elif app_kit and app_kit.get("salary_line"):
                 sal_ans = app_kit["salary_line"]
             else:
-                sal_ans = "$70,000"
+                sal_ans = "$75,000"
         if ftype == "number" or "hourly" in q:
             nums = [int(n) for n in re.findall(r"\d+", sal_ans.replace(",", "")) if int(n) >= 1000]
             if "hourly" in q:
-                hr_val = str(round((nums[0] if nums else 70000) / 2080))
+                hr_val = str(round((nums[0] if nums else 75000) / 2080))
                 return {"question": q_raw, "answer": hr_val if ftype == "number" else f"${hr_val}/hr", "category": "compensation", "confidence": "high"}
-            num_val = str(nums[0]) if nums else "70000"
+            num_val = str(nums[0]) if nums else "75000"
             return {"question": q_raw, "answer": num_val, "category": "compensation", "confidence": "high"}
         return {
             "question": q_raw,

@@ -1650,7 +1650,34 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             "Degree*", job, profile, ["Python"],
             options=["Associate of Arts", "Bachelor of Commerce", "Bachelor of Architecture", "Bachelor of Arts", "Bachelor of Science"],
             field_type="combobox",
-        )["answer"] == "Bachelor of Arts"
+        )["answer"] == "Associate of Arts"
+        assert answer_single_question(
+            "What is your highest degree of education?", job, profile, ["Python"],
+            options=["High School Diploma / GED", "Associates / Technical Degree", "Bachelors Degree", "Masters or PhD"],
+            field_type="radio",
+        )["answer"] == "Associates / Technical Degree"
+        assert answer_single_question(
+            "What is your required pay rate?", job, {**profile, "desired_salary": "$75,000"}, ["Python"],
+            field_type="text", required=True,
+        )["answer"] == "$75,000"
+        assert answer_single_question(
+            "Is required rate hourly or annually?", job, profile, ["Python"],
+            options=["Select an option...", "Hourly", "Annually"], field_type="select", required=False,
+        )["answer"] == "Annually"
+        assert answer_single_question(
+            "Do you currently have any relatives or friends employed by Thorlabs?", job, profile, ["Python"],
+            field_type="text", required=True,
+        )["answer"] == "No"
+        cond_opt = answer_single_question(
+            "If yes, please provide name(s) and relationship(s)", job, profile, ["Python"],
+            field_type="textarea", required=False,
+        )
+        assert cond_opt["answer"] == "" and cond_opt["confidence"] == "high"
+        cond_req = answer_single_question(
+            "If yes, please provide name(s) and relationship(s)", job, profile, ["Python"],
+            field_type="textarea", required=True,
+        )
+        assert cond_req["answer"] == "N/A" and cond_req["confidence"] == "high"
         assert answer_single_question("Field of Study", job, profile, ["Python"])["answer"] == "Mathematics"
 
 

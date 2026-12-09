@@ -754,14 +754,20 @@
 
       // If React dropzone or SSR-hydrated Greenhouse .file-upload missed the first change event,
       // wait briefly and retry once (plus synthetic drop fallback for React dropzones).
-      if (dropzoneEl) {
-        await sleep(450);
+      const needsDropzoneCheck = Boolean(
+        dropzoneEl && (
+          isGhFileUpload
+          || /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || '')
+        )
+      );
+      if (needsDropzoneCheck) {
+        await sleep(300);
         const confirmed = isUploadConfirmedInContainer(dropzoneEl, filename);
         const stillEmpty = !confirmed && (isGhFileUpload || /click here to upload|upload a file|this field is required/i.test(dropzoneEl.innerText || ''));
         if (stillEmpty) {
           applyFilesToInput(inputEl, dt);
           dispatchDropOnZone(dropzoneEl, dt);
-          await sleep(250);
+          await sleep(150);
         }
       }
 

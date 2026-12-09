@@ -147,39 +147,28 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
             "category": "education",
             "confidence": "high",
         }
-    if any(k in q for k in ("highest level of education", "degree", "education level", "bachelor", "college")):
+    if any(k in q for k in ("highest level of education", "highest degree", "degree", "education level", "bachelor", "college")):
         if is_yes_no_options or q.startswith(("do you have", "have you completed", "have you earned", "have you obtained")):
+            # Candidate's highest achieved degree is an Associates degree (not a completed Bachelor's / Master's / PhD)
+            asks_bachelor_or_higher = any(k in q for k in ("bachelor", "b.s.", "b.a.", "4-year", "four-year", "master", "phd", "doctorate"))
+            if asks_bachelor_or_higher and not any(k in q for k in ("associate", "high school", "equivalent", "or equivalent", "in progress", "pursuing")):
+                opt = _match_option(options, ["no"])
+                return {"question": q_raw, "answer": opt or "No", "category": "education", "confidence": "high"}
             opt = _match_option(options, ["yes"])
             return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
-        if is_secondary_school:
-            opt = _match_option(
-                options,
-                [
-                    "associates", "associate's", "associate's degree", "associates degree",
-                    "associate of arts", "associate of science", "associate",
-                    "a.a.", "a.s.", "aa", "as", "2-year",
-                ],
-            )
-            return {
-                "question": q_raw,
-                "answer": opt or "Associates",
-                "category": "education",
-                "confidence": "high",
-            }
-        # Prefer Bachelor of Arts (actual BA in Mathematics degree) & generic Bachelor's / Bachelors
-        # BEFORE broad "bachelor" so Workday never picks "Bachelor of Commerce" or "Bachelor of Architecture"!
+        # Highest academically achieved level is Associates / Technical Degree
         opt = _match_option(
             options,
             [
-                "bachelor of arts", "bachelor of arts (b.a.)", "bachelor of arts (ba)",
-                "bachelor's degree", "bachelors degree", "bachelor's", "bachelors",
-                "b.a.", "ba", "bachelor of science", "b.s.", "bs",
-                "4-year", "undergraduate",
+                "associates / technical degree", "associate's / technical degree",
+                "associate's degree", "associates degree", "associate degree",
+                "associate of arts", "associate of science", "associates", "associate's",
+                "associate", "a.a.", "a.s.", "aa", "as", "2-year", "some college",
             ],
-        ) or _match_option(options, ["bachelor", "college", "yes"])
+        ) or _match_option(options, ["associate", "college", "yes"])
         return {
             "question": q_raw,
-            "answer": opt or "Bachelor of Arts",
+            "answer": opt or "Associates Degree",
             "category": "education",
             "confidence": "high",
         }
@@ -279,6 +268,9 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
         "non-disclosure", "non-solicit", "restrictive covenant", "government official",
         "related to anyone", "family member working", "relative working", "conflict of interest",
         "affiliated with", "worked for us",
+        "relatives or friends", "friends or relatives", "friends or family", "family or friends",
+        "any relatives", "relatives employed", "relative employed", "friends employed",
+        "family member employed", "know anyone who works", "know anyone employed",
     )):
         opt = _match_option(options, ["no", "never", "none", "n/a", "neither"])
         return {

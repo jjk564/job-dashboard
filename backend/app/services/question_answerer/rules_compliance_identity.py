@@ -67,6 +67,27 @@ def match_compliance_and_identity(ctx: QuestionContext) -> Optional[Dict[str, An
             "confidence": "high",
         }
 
+    # 0.1 Conditional "If yes / If so / If applicable" Follow-Up Guard
+    # Prevents optional/conditional follow-up textareas (e.g. "If yes, please provide name(s) and relationship(s)",
+    # "If you answered yes above, please explain") from falling through to the open-ended AI project-pitch drafter!
+    is_conditional_followup = bool(
+        re.search(
+            r"^\s*if\s+(?:yes|so|applicable|you\s+(?:answered|selected|checked)\s+yes)\b"
+            r"|\bif\s+yes\s*,\s*(?:please\s+)?(?:provide|list|specify|explain|describe|state|give|share|enter)\b",
+            q,
+        )
+    )
+    if is_conditional_followup and not any(
+        tech_k in q for tech_k in ("project", "github", "portfolio", "technical", "software", "programming", "experience with")
+    ):
+        if options is not None:
+            opt = _match_option(options, ["n/a", "not applicable", "none", "no"])
+            if opt:
+                return {"question": q_raw, "answer": opt, "category": "conditional_na", "confidence": "high"}
+        if not required:
+            return {"question": q_raw, "answer": "", "category": "conditional_skip", "confidence": "high"}
+        return {"question": q_raw, "answer": "N/A", "category": "conditional_na", "confidence": "high"}
+
     # 0. Consent / SMS / Email Communication Opt-In / Privacy Policy / Certification
     # Evaluated BEFORE contact/email/OPT rules so "receive email updates" or "opt out" never triggers email/visa rules!
     if any(k in q for k in (
