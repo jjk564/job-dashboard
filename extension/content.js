@@ -1201,6 +1201,56 @@
     );
   }
 
+  function fireWorkdayClick(targetEl) {
+    if (!targetEl) return;
+    try {
+      targetEl.scrollIntoView?.({ block: 'nearest' });
+    } catch (_) {}
+    const evInit = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1 };
+    try { targetEl.dispatchEvent(new PointerEvent('pointerdown', evInit)); } catch (_) {}
+    try { targetEl.dispatchEvent(new MouseEvent('mousedown', evInit)); } catch (_) {}
+    try { targetEl.dispatchEvent(new PointerEvent('pointerup', { ...evInit, buttons: 0 })); } catch (_) {}
+    try { targetEl.dispatchEvent(new MouseEvent('mouseup', { ...evInit, buttons: 0 })); } catch (_) {}
+    try { targetEl.click(); } catch (_) {}
+  }
+
+  function findWorkdayOptionRow(matchEl) {
+    if (!matchEl) return null;
+    return (
+      matchEl.closest?.('[data-automation-id="menuItem"], [role="option"], [role="menuitemcheckbox"], li')
+      || matchEl.closest?.('[data-automation-id="promptLeafNode"]')
+      || matchEl
+    );
+  }
+
+  function clickWorkdayPromptMatch(matchEl) {
+    if (!matchEl) return false;
+    const row = findWorkdayOptionRow(matchEl);
+    const cb =
+      row?.querySelector?.('input[type="checkbox"], [role="checkbox"], [data-automation-id="checkbox"], [data-automation-id="checkboxPanel"]')
+      || matchEl.querySelector?.('input[type="checkbox"], [role="checkbox"], [data-automation-id="checkbox"], [data-automation-id="checkboxPanel"]');
+    if (cb) {
+      fireWorkdayClick(cb);
+      return true;
+    }
+    fireWorkdayClick(matchEl);
+    if (row && row !== matchEl) {
+      fireWorkdayClick(row);
+    }
+    return true;
+  }
+
+  function isWorkdayOptionSelected(matchEl) {
+    if (!matchEl) return false;
+    const row = findWorkdayOptionRow(matchEl);
+    if (row?.getAttribute?.('aria-selected') === 'true' || row?.getAttribute?.('aria-checked') === 'true') return true;
+    const cbInput = row?.querySelector?.('input[type="checkbox"]');
+    if (cbInput && cbInput.checked) return true;
+    const cbRole = row?.querySelector?.('[role="checkbox"]');
+    if (cbRole && cbRole.getAttribute('aria-checked') === 'true') return true;
+    return false;
+  }
+
   async function fillWorkdaySkillsPicker(scopeRoot, skillsCsv) {
     const skillsList = (skillsCsv || '')
       .split(',')
@@ -1213,40 +1263,128 @@
     if (!skillsInputs.length) return 0;
     const inp = skillsInputs[0];
     if (inp.__jpSkillsFilled) return 0;
-    const sec = closestDeep(inp, '[data-automation-id="skillsSection"], [data-automation-id*="skills"]') || inp.parentElement?.parentElement;
+    const sec =
+      closestDeep(inp, '[data-automation-id="skillsSection"], [data-automation-id^="formField-skills"], [data-automation-id*="skills"]')
+      || inp.parentElement?.parentElement;
+
+    const countChips = () =>
+      sec
+        ? sec.querySelectorAll('[data-automation-id="selectedItem"], [data-automation-id="pill"], [class*="selectedItem"]').length
+        : 0;
+
     // Skip if skills chips are already added
-    const existingChips = sec ? sec.querySelectorAll('[data-automation-id="selectedItem"], [data-automation-id="pill"], [class*="selectedItem"]').length : 0;
-    if (existingChips >= 3) {
+    if (countChips() >= 3) {
       inp.__jpSkillsFilled = true;
       return 0;
     }
 
-    inp.__jpSkillsFilled = true;
+    const OPT_SEL =
+      '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [data-automation-id="menuItem"], [role="option"], [role="menuitemcheckbox"]';
+    const normSkill = (s) => cleanCandidateLabel(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const isNoiseOption = (txt) =>
+      !txt || /^(loading\.{0,3}|searching\.{0,3}|no\s+matches\s+found|no\s+items|0\s+results|search\s+results?)$/i.test(txt);
+
     let added = 0;
     for (const skill of skillsList) {
       try {
-        setNativeValue(inp, skill, true);
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
-        inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, composed: true }));
-        await sleep(550);
+        const chipsBefore = countChips();
 
-        const optEls = querySelectorAllDeep('[data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]').filter(isVisible);
-        const skLow = skill.toLowerCase();
-        const match = optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase() === skLow)
-          || optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase().startsWith(skLow))
-          || optEls.find((o) => cleanCandidateLabel(o.innerText || o.textContent || '').toLowerCase().includes(skLow));
-        if (match) {
-          match.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
-          match.click();
-          added++;
-          await sleep(260);
+        // Pick active popup searchBox if Workday mounted one inside responsiveMonikerPrompt, else main inp
+        const popupPrompt = document.querySelector('[data-automation-id="responsiveMonikerPrompt"], [data-automation-id="activeListContainer"]');
+        const popupInput = popupPrompt
+          ? Array.from(popupPrompt.querySelectorAll('input[data-automation-id="searchBox"], input[type="text"], input[type="search"]')).find(isVisible)
+          : null;
+        const activeInp = popupInput || inp;
+
+        try { activeInp.focus(); activeInp.click(); } catch (_) {}
+        if ((activeInp.value || '').trim()) {
+          setNativeValue(activeInp, '', true);
+          await sleep(60);
         }
+        setNativeValue(activeInp, skill, true);
+        const enterInit = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: 13, bubbles: true, composed: true, cancelable: true };
+        activeInp.dispatchEvent(new KeyboardEvent('keydown', enterInit));
+        activeInp.dispatchEvent(new KeyboardEvent('keypress', enterInit));
+        activeInp.dispatchEvent(new KeyboardEvent('keyup', enterInit));
+
+        // Poll up to ~1600ms for Workday's XHR skills search results to arrive and match the queried skill
+        const skLow = normSkill(skill);
+        let optEls = [];
+        let match = null;
+        for (let wait = 0; wait < 10; wait++) {
+          await sleep(160);
+          const promptBusy = Boolean(
+            document.querySelector('[data-automation-id="responsiveMonikerPrompt"] [data-automation-id*="loading"], [data-automation-id="loadingSpinner"]')
+          );
+          if (promptBusy && wait < 8) continue;
+
+          optEls = querySelectorAllDeep(OPT_SEL).filter((o) => {
+            if (!isVisible(o)) return false;
+            if (o.closest && o.closest('#jobpulse-native-hud')) return false;
+            const t = normSkill(o.getAttribute?.('data-automation-label') || o.innerText || o.textContent || '');
+            return !isNoiseOption(t);
+          });
+          if (!optEls.length) continue;
+
+          // Prefer leaf promptOption elements over outer wrapper containers when matching text
+          const leafOpts = optEls.filter((o) => o.getAttribute?.('data-automation-id') === 'promptOption');
+          const pool = leafOpts.length ? leafOpts : optEls;
+          const getOptLabel = (o) => normSkill(o.getAttribute?.('data-automation-label') || o.innerText || o.textContent || '');
+
+          match =
+            pool.find((o) => getOptLabel(o) === skLow)
+            || pool.find((o) => {
+              const t = getOptLabel(o);
+              return t.startsWith(`${skLow} `) || t.startsWith(`${skLow} (`) || t === `${skLow} programming`;
+            })
+            || pool.find((o) => getOptLabel(o).startsWith(skLow))
+            || pool.find((o) => getOptLabel(o).includes(skLow));
+
+          if (match) break;
+
+          // If Workday returned a single category folder row (e.g. "Skills >" or "Programming Languages") with no leaf yet, expand it once
+          if (wait === 4 && pool.length === 1 && !pool[0].closest?.('[role="option"]')?.querySelector?.('input[type="checkbox"], [data-automation-id="checkboxPanel"]')) {
+            fireWorkdayClick(pool[0]);
+          }
+        }
+
+        if (match) {
+          clickWorkdayPromptMatch(match);
+          await sleep(220);
+
+          // Verify chip count increased or option checked; if not, fallback to clicking promptOption text / row directly + Space/Enter
+          if (countChips() <= chipsBefore && !isWorkdayOptionSelected(match)) {
+            fireWorkdayClick(match);
+            const row = findWorkdayOptionRow(match);
+            if (row && row !== match) {
+              fireWorkdayClick(row);
+              row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, composed: true }));
+            }
+            await sleep(220);
+          }
+
+          if (countChips() > chipsBefore || isWorkdayOptionSelected(match)) {
+            added++;
+          }
+        }
+
+        // Close prompt popup cleanly between skills so Workday commits the selected chip and resets searchBox
+        (popupInput || inp).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, composed: true }));
+        await sleep(160);
       } catch (_) {}
     }
+
     try {
-      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, composed: true }));
+      if ((inp.value || '').trim()) {
+        setNativeValue(inp, '', true);
+      }
       inp.blur();
     } catch (_) {}
+
+    if (added > 0) {
+      inp.__jpSkillsFilled = true;
+    }
     return added;
   }
 
@@ -1321,10 +1459,7 @@
           }) : null);
 
         if (match) {
-          const innerCb = match.querySelector?.('input[type="checkbox"], [data-automation-id="checkboxPanel"]');
-          const clickEl = innerCb || match;
-          clickEl.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
-          clickEl.click();
+          clickWorkdayPromptMatch(match);
           await sleep(260);
           el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
           try { el.blur(); } catch (_) {}
@@ -2793,6 +2928,7 @@
       if (node.__jpComboTried) delete node.__jpComboTried;
       if (node.__jpUploaded) delete node.__jpUploaded;
       if (node.__jpDropTried) delete node.__jpDropTried;
+      if (node.__jpSkillsFilled) delete node.__jpSkillsFilled;
     });
     uploadedKindsForHref.delete('resume');
     uploadedKindsForHref.delete('cover');

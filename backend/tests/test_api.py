@@ -1852,6 +1852,142 @@ Automated Threat Intelligence Log Analyzer (Python, SQLite, Folium, REST APIs)
     )["answer"] == "Yes"
 
 
+@pytest.mark.asyncio
+async def test_workday_skills_picker_delayed_xhr_and_sibling_checkbox():
+    """
+    Verifies Workday's 'Type to Add Skills' multi-select picker when:
+    1. Search results arrive after a realistic ~750ms XHR delay (which previously exceeded the old 550ms sleep).
+    2. Workday mounts a secondary searchBox inside [data-automation-id="responsiveMonikerPrompt"] and
+       places [data-automation-id="checkboxPanel"] as a sibling of [data-automation-id="promptOption"]
+       (requiring a click on checkboxPanel, NOT promptOption text alone, to commit each skill chip).
+    """
+    import asyncio
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+
+    content_js = (Path(__file__).resolve().parents[2] / "extension" / "content.js").read_text(encoding="utf-8")
+
+    html = """<!doctype html><html><body>
+    <div data-automation-id="skillsSection">
+      <h3>Skills</h3>
+      <label for="wd-skills-inp">Type to Add Skills</label>
+      <div id="chips"></div>
+      <input id="wd-skills-inp" data-automation-id="searchBox" type="text" />
+    </div>
+    <div id="popup-root"></div>
+    <script>
+      const CATALOG = ['Python', 'TypeScript', 'JavaScript', 'React', 'SQL'];
+      const selected = new Set();
+      const mainInp = document.getElementById('wd-skills-inp');
+      const chipsEl = document.getElementById('chips');
+      const popupRoot = document.getElementById('popup-root');
+
+      function renderChips() {
+        chipsEl.innerHTML = Array.from(selected)
+          .map((s) => `<span data-automation-id="selectedItem">${s}</span>`)
+          .join('');
+      }
+
+      function runSearch(query) {
+        const q = (query || '').trim().toLowerCase();
+        if (!q) return;
+        popupRoot.innerHTML = `<div data-automation-id="responsiveMonikerPrompt"><div data-automation-id="loadingSpinner">Loading...</div></div>`;
+        setTimeout(() => {
+          const hits = CATALOG.filter((c) => c.toLowerCase().includes(q));
+          popupRoot.innerHTML = `
+            <div data-automation-id="responsiveMonikerPrompt">
+              <input id="popup-search" data-automation-id="searchBox" type="text" value="${query}" />
+              <div role="listbox">
+                ${hits.map((h) => `
+                  <div data-automation-id="menuItem" role="option" aria-checked="${selected.has(h)}">
+                    <div data-automation-id="checkboxPanel" data-skill="${h}"></div>
+                    <div data-automation-id="promptLeafNode">
+                      <div data-automation-id="promptOption" data-automation-label="${h}">${h}</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+          const popInp = document.getElementById('popup-search');
+          if (popInp) {
+            popInp.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Enter') runSearch(popInp.value);
+              if (ev.key === 'Escape') popupRoot.innerHTML = '';
+            });
+          }
+          // CRITICAL: Only clicking checkboxPanel toggles selection (clicking promptOption text alone does nothing!)
+          popupRoot.querySelectorAll('[data-automation-id="checkboxPanel"]').forEach((cb) => {
+            cb.addEventListener('click', () => {
+              const sk = cb.getAttribute('data-skill');
+              selected.add(sk);
+              cb.closest('[role="option"]').setAttribute('aria-checked', 'true');
+              renderChips();
+            });
+          });
+        }, 750);
+      }
+
+      mainInp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') runSearch(mainInp.value);
+        if (ev.key === 'Escape') popupRoot.innerHTML = '';
+      });
+    </script>
+    </body></html>"""
+
+    def _run():
+        with sync_playwright() as p:
+            b = p.chromium.launch(headless=True)
+            page = b.new_page()
+            page.set_content(html)
+
+            def handle_msg(msg):
+                t = msg.get("type")
+                if t == "GET_ACTIVE_AUTOFILL":
+                    return {
+                        "ok": True,
+                        "data": {
+                            "matched": True,
+                            "profile": {"full_name": "Justin Kilpatrick"},
+                            "skills": [{"name": "Python"}, {"name": "TypeScript"}, {"name": "React"}],
+                            "job": {"id": 999, "title": "Full Stack Engineer", "company": "CVS Health"},
+                            "queue": {"is_speed_run": False, "index": 0, "total": 1},
+                        },
+                    }
+                if t == "ANSWER_FIELDS":
+                    return {
+                        "ok": True,
+                        "data": {
+                            "answers": [
+                                {"id": "wd_skills", "label": "Type to Add Skills", "answer": "Python, TypeScript, React", "confidence": "high", "category": "skills"}
+                            ],
+                            "bot_traps": [],
+                        },
+                    }
+                return {"ok": True, "data": {}}
+
+            page.expose_function("__pySendMsg", handle_msg)
+            page.evaluate("""() => {
+                window.chrome = {
+                  runtime: {
+                    id: 'test-ext',
+                    lastError: null,
+                    sendMessage: (m, cb) => window.__pySendMsg(m).then(cb),
+                    onMessage: { addListener: () => {} }
+                  }
+                };
+            }""")
+            page.add_script_tag(content=content_js)
+            page.wait_for_timeout(5200)
+            chips = page.evaluate("""() => Array.from(document.querySelectorAll('[data-automation-id="selectedItem"]')).map(e => e.innerText)""")
+            b.close()
+            return chips
+
+    selected_chips = await asyncio.to_thread(_run)
+    assert selected_chips == ["Python", "TypeScript", "React"]
+
+
+
 
 
 
