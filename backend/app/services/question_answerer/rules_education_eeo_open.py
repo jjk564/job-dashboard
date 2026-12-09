@@ -449,14 +449,31 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
             "confidence": "needs_generation",
         }
 
+    # Dedicated Professional Summary / Profile Summary / Bio rule (MUST be separate from Cover Letter!)
+    if (
+        q in ("summary", "professional summary", "profile summary", "bio", "short bio", "about me")
+        or (ftype == "textarea" and any(k in q for k in ("professional summary", "profile summary", "executive summary", "career summary", "short bio")) and "cover letter" not in q)
+        or (ftype == "textarea" and re.search(r"^\s*summary\b", q) and "cover" not in q)
+    ):
+        clean_summary = (summary or "").strip()
+        if not clean_summary:
+            clean_summary = (
+                f"{title} specializing in {skills_str}, building reliable backend services, "
+                f"automated tooling, and full-stack software applications."
+            )
+        return {
+            "question": q_raw,
+            "answer": clean_summary,
+            "category": "summary",
+            "confidence": "high",
+        }
+
     if any(k in q for k in (
         "cover letter", "additional information", "anything else",
         "note to hiring", "message to hiring", "message to the hiring",
         "hiring manager", "hiring team", "about your interest",
         "interest working", "interest in working",
-    )) or (
-        ftype == "textarea" and any(k in q for k in ("professional summary", "profile summary", "summary"))
-    ):
+    )):
         cl_ans = (
             (app_kit or {}).get("why_hook")
             or f"Thank you for considering my application for {job_title} at {company}. With strong experience in {skills_str}, I am excited to help deliver reliable, high-impact solutions for your team."

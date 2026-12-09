@@ -148,6 +148,16 @@ def match_location_and_comp(ctx: QuestionContext) -> Optional[Dict[str, Any]]:
             "confidence": "high" if (addr2_val or not required) else "manual_needed",
         }
 
+    # Workable / ATS "Address" fields that explicitly ask for city, region/state, and country
+    if any(k in q for k in ("city, region, and country", "city, state, and country", "city, region and country", "city, state and country")):
+        crc = f"{city_only}, {state_abbr}, United States".strip(", ") if (city_only and state_abbr) else (clean_location or "Weymouth, MA, United States")
+        return {
+            "question": q_raw,
+            "answer": crc,
+            "category": "location",
+            "confidence": "high",
+        }
+
     # Separate Street / Mailing Address field (strict — avoids "address a problem" or "address gaps")
     if re.search(r"\b(?:street|mailing|home|residential|physical|current)\s+address\b|^address(?:\s*(?:line\s*)?1)?$|^address\s*(?:line\s*)?1\b", q):
         addr_val = (profile_data.get("street_address") or "").strip()

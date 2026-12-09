@@ -1678,6 +1678,13 @@ async def test_ant_design_selects_grnh_shortlink_and_employee_referral_name():
             field_type="textarea", required=True,
         )
         assert cond_req["answer"] == "N/A" and cond_req["confidence"] == "high"
+        summary_ans = answer_single_question(
+            "Summary", job, {**profile, "summary": "Full stack engineer specializing in Python and TypeScript."}, ["Python"],
+            field_type="textarea", required=False,
+        )
+        assert summary_ans["category"] == "summary"
+        assert "Full stack engineer" in summary_ans["answer"]
+        assert "Cover Letter" not in summary_ans["answer"]
         assert answer_single_question("Field of Study", job, profile, ["Python"])["answer"] == "Mathematics"
 
 
