@@ -583,6 +583,31 @@
         return true;
       });
 
+    // Pre-clean: if a References upload box currently holds a mismatched Cover_Letter.pdf / _Resume.pdf pill
+    // (where ATS platforms like Workable unmount <input type="file"> until the trash button is clicked),
+    // click the trash/delete button first so <input type="file"> remounts cleanly!
+    if (referencesPdfUrl) {
+      try {
+        const wrappers = querySelectorAllDeep('[data-ui], .field, .form-group, fieldset, section, div', scopeRoot).filter((el) => {
+          const t = (el.innerText || '').toLowerCase();
+          if (t.length > 420 || !/\breferences?\b/.test(t)) return false;
+          return t.includes('cover_letter.pdf') || t.includes('_resume.pdf');
+        });
+        // Pick the smallest matching wrapper so we only click the trash button inside the References field
+        wrappers.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+        const targetWrap = wrappers[0];
+        if (targetWrap) {
+          const trashBtn = targetWrap.querySelector(
+            'button[aria-label*="delete" i], button[aria-label*="remove" i], [data-ui*="delete" i], [data-ui*="remove" i], button:last-of-type'
+          );
+          if (trashBtn) {
+            trashBtn.click();
+            await sleep(320);
+          }
+        }
+      } catch (_) {}
+    }
+
     let fileInputs = filterDocFileInputs(scopeRoot);
     if (!fileInputs.length && scopeRoot !== document) {
       fileInputs = filterDocFileInputs(document);
@@ -660,16 +685,25 @@
       const fileLbl = extractLabel(inp);
       const prevSibTxt = (container?.previousElementSibling?.innerText || container?.previousElementSibling?.textContent || '').trim().slice(0, 120);
       const containerTxt = ((container?.innerText || '').trim() || (container?.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 320);
-      let ctx = `${fileLbl} ${prevSibTxt} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
-      // If inner container only had "Click here to upload a file", check up to 2 outer wrappers for "Cover Letter" / "Resume"
-      if (!ctx.includes('cover') && !ctx.includes('resume') && !ctx.includes('cv') && container) {
+      const ownCtx = `${fileLbl} ${inp.id} ${inp.name} ${inp.getAttribute('aria-label') || ''} ${host?.getAttribute?.('data-test') || ''} ${host?.getAttribute?.('label') || ''} ${containerTxt}`.toLowerCase();
+      const hasDocKeyword = (s) => /\b(resume|résumé|cv|cover|references?|transcripts?|diploma|writing\s+sample|portfolio)\b/i.test(s);
+      // Only include previousElementSibling text if ownCtx has NO document label of its own (prevents a Cover Letter
+      // field right above a References field from bleeding "cover letter" into References' ctx!).
+      let ctx = hasDocKeyword(ownCtx) ? ownCtx : `${ownCtx} ${prevSibTxt.toLowerCase()}`;
+      // If inner container only had "Click here to upload a file", check up to 2 outer wrappers for document labels
+      if (!hasDocKeyword(ctx) && container) {
         let p = getParentDeep(container);
         for (let step = 0; step < 2 && p && !['FORM', 'BODY', 'MAIN', 'HTML'].includes(p.tagName); step++) {
           if (querySelectorAllDeep('input[type="file"]', p).length > 1) break;
-          const pSib = (p.previousElementSibling?.innerText || '').trim().slice(0, 100);
-          const pTxt = (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
-          ctx += ` ${pSib} ${pTxt}`.toLowerCase();
-          if (ctx.includes('cover') || ctx.includes('resume') || ctx.includes('cv')) {
+          const pTxt = (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260).toLowerCase();
+          if (hasDocKeyword(pTxt)) {
+            ctx += ` ${pTxt}`;
+            container = p;
+            break;
+          }
+          const pSib = (p.previousElementSibling?.innerText || '').trim().slice(0, 100).toLowerCase();
+          ctx += ` ${pTxt} ${pSib}`;
+          if (hasDocKeyword(ctx)) {
             container = p;
             break;
           }
@@ -678,8 +712,12 @@
       }
       if (ctx.includes('avatar') || ctx.includes('headshot') || ctx.includes('photo')) continue;
       if (explicitResumeInp && inp !== explicitResumeInp && /autofill\s+application|import\s+your\s+resume/i.test(ctx)) continue;
-      const isRefsCtx = /\breferences?\b/.test(ctx) && !ctx.includes('resume') && !ctx.includes('cover');
-      const isCoverCtx = dataUi === 'cover_letter' || ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx);
+      // Ignore unrelated academic/sample uploads so we never dump Resume or Cover Letter into Transcripts / Writing Samples
+      if (/\b(transcripts?|writing\s+sample|diploma|degree\s+certificate)\b/.test(ctx) && !/\b(resume|cover|references?)\b/.test(ownCtx)) {
+        continue;
+      }
+      const isRefsCtx = /\breferences?\b/.test(ownCtx) || (/\breferences?\b/.test(ctx) && !/\b(resume|cv)\b/.test(ownCtx));
+      const isCoverCtx = !isRefsCtx && (dataUi === 'cover_letter' || ctx.includes('cover letter') || ctx.includes('cover_letter') || /\bcover\b/.test(ctx));
       if (isRefsCtx && !referencesInput) {
         referencesInput = inp;
         referencesContainer = container;
@@ -687,7 +725,7 @@
         coverInput = inp;
         coverContainer = container;
         coverInput.__jpIsRequired = Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || ctx.includes('required'));
-      } else if ((dataUi === 'resume' || ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || ctx.includes('drop')) && !resumeInput) {
+      } else if ((dataUi === 'resume' || ctx.includes('resume') || ctx.includes('résumé') || ctx.includes('cv') || ctx.includes('easy apply') || (ctx.includes('drop') && !isRefsCtx)) && !resumeInput) {
         resumeInput = inp;
         resumeContainer = container;
       }
@@ -721,8 +759,18 @@
       } catch (_) {}
     }
 
-    function isUploadConfirmedInContainer(containerEl, filename) {
+    function hasMismatchedUploadedFile(containerEl, kind) {
+      if (!containerEl || !kind) return false;
+      const txt = (containerEl.innerText || containerEl.textContent || '').toLowerCase();
+      if (kind === 'references' && (txt.includes('cover_letter.pdf') || txt.includes('_resume.pdf'))) return true;
+      if (kind === 'cover' && (txt.includes('references.pdf') || txt.includes('_resume.pdf'))) return true;
+      if (kind === 'resume' && (txt.includes('cover_letter.pdf') || txt.includes('references.pdf'))) return true;
+      return false;
+    }
+
+    function isUploadConfirmedInContainer(containerEl, filename, kind = null) {
       if (!containerEl) return true;
+      if (hasMismatchedUploadedFile(containerEl, kind)) return false;
       const txt = (containerEl.innerText || containerEl.textContent || '').toLowerCase();
       if (/please complete this mandatory field|this field is required|upload failed|error uploading/i.test(txt)) {
         return false;
@@ -775,19 +823,36 @@
       // Never re-upload the same resume on the same page once confirmed!
       // ATS resume parsers (UKG/UltiPro, Workday, SmartRecruiters) clear input.files immediately after
       // accepting an upload; re-uploading triggers their loading scrim and wipes/re-renders address & zip fields!
+      // If a mismatched file is currently sitting in this container (e.g. Cover_Letter.pdf in a References box),
+      // click the container's Remove/Delete trash button first so Workable re-opens the file input!
+      let targetInput = inputEl;
+      if (dropzoneEl && hasMismatchedUploadedFile(dropzoneEl, kind)) {
+        const delBtn = dropzoneEl.querySelector(
+          'button[aria-label*="delete" i], button[aria-label*="remove" i], [data-ui*="delete" i], [data-ui*="remove" i], [data-ui*="clear" i], button:last-of-type'
+        );
+        if (delBtn) {
+          try {
+            delBtn.click();
+            await sleep(300);
+            const freshInp = dropzoneEl.querySelector('input[type="file"]');
+            if (freshInp) targetInput = freshInp;
+          } catch (_) {}
+        }
+      }
+
       if (kind === 'resume' && uploadedKindsForHref.has(kind)) {
-        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename, kind)) return false;
       }
-      if (inputEl.__jpUploaded) {
-        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename)) return false;
+      if (targetInput.__jpUploaded) {
+        if (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename, kind)) return false;
       }
-      if (inputEl.files && inputEl.files.length > 0 && (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename))) {
+      if (targetInput.files && targetInput.files.length > 0 && (!isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename, kind))) {
         return false;
       }
       const dt = await buildPdfDataTransfer(pdfUrl, filename);
       if (!dt) return false;
 
-      applyFilesToInput(inputEl, dt);
+      applyFilesToInput(targetInput, dt);
 
       // If React dropzone, Workable box, or SSR-hydrated Greenhouse .file-upload missed the first change event,
       // wait briefly and retry once (plus synthetic drop fallback for React dropzones).
@@ -799,18 +864,19 @@
       );
       if (needsDropzoneCheck) {
         await sleep(350);
-        const confirmed = isUploadConfirmedInContainer(dropzoneEl, filename);
+        const confirmed = isUploadConfirmedInContainer(dropzoneEl, filename, kind);
         const stillEmpty = !confirmed && (isVerifiableBox || /click here to upload|upload a file|this field is required|please complete this mandatory field/i.test(dropzoneEl.innerText || ''));
         if (stillEmpty) {
-          applyFilesToInput(inputEl, dt);
+          const retryInp = (dropzoneEl && dropzoneEl.querySelector('input[type="file"]')) || targetInput;
+          applyFilesToInput(retryInp, dt);
           dispatchDropOnZone(dropzoneEl, dt);
           await sleep(200);
         }
       }
 
-      const finalConfirmed = !isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename) || Boolean(inputEl.files && inputEl.files.length > 0);
+      const finalConfirmed = !isVerifiableBox || isUploadConfirmedInContainer(dropzoneEl, filename, kind) || Boolean(targetInput.files && targetInput.files.length > 0);
       if (finalConfirmed) {
-        inputEl.__jpUploaded = true;
+        targetInput.__jpUploaded = true;
         if (kind) uploadedKindsForHref.add(kind);
       }
       return finalConfirmed;
