@@ -962,6 +962,112 @@ def test_indeed_job_key_compensation_and_auth_interstitial_guard():
     assert _looks_like_auth_or_bot_interstitial("Google Network Engineer/ PACS DICOM Admin", "Deploy DICOM routing environments.") is False
 
 
+def test_granular_resume_tailoring_and_typographic_winansi_pdf():
+    from app.services.hadoku_client import (
+        chunk_resume_into_blocks,
+        assemble_local_tailored_resume,
+        format_skill_display,
+        format_company_display,
+    )
+    from app.services.ai_generator import generate_offline_template
+    from app.services.question_answerer.packet_exporter import render_text_to_minimal_pdf
+
+    assert format_skill_display("python") == "Python"
+    assert format_skill_display("it support") == "IT Support"
+    assert format_skill_display("m365") == "Microsoft 365"
+    assert format_company_display("veeamsoftware") == "Veeam Software"
+    assert format_company_display("andurilindustries") == "Anduril Industries"
+    assert format_company_display("Nexora Elite, LLC") == "Nexora Elite, LLC"
+
+    sample_master = """PROFESSIONAL SUMMARY
+Software Engineer combining Python/TypeScript development and systems diagnostics.
+
+TECHNICAL SKILLS
+Certifications: Google Cybersecurity Professional Certificate
+Languages: Python, TypeScript, SQL, Kotlin
+Frameworks & Libraries: FastAPI, React, Jetpack Compose
+IT, Security & Infrastructure: Active Directory, Microsoft 365, Wireshark
+
+TECHNICAL PROJECTS
+Nexus Master OS — Local-First Web OS (FastAPI, React, TypeScript, SQLite)
+Architected a 3-tier local-first operating environment.
+
+JobPulse — Autonomous Job Search Copilot (FastAPI, React, Playwright)
+Built a full-stack local job-tracking platform.
+
+SnoozeShield — Android ML Kit Barcode Alarm (Kotlin, Jetpack Compose, Android)
+Developed an Android alarm application integrating CameraX and ML Kit.
+
+Automated Threat Intelligence Log Analyzer (Python, SQLite, Folium)
+Engineered a security log parser processing 86,000+ lines of auth.log data.
+
+Tabit Habit Tracker (Python, CustomTkinter, Supabase)
+Developed a cross-platform habit-tracking application.
+
+PROFESSIONAL EXPERIENCE
+Hyperice | Watertown, MA
+Product Service Technician | November 2025 – Present
+Executed systematic hardware diagnostics and root-cause analysis.
+
+Best Buy | Dedham, MA
+Geek Squad Field Agent | October 2025 – October 2026
+Administered endpoint environments across Windows OS and Microsoft 365.
+
+EDUCATION
+University of Massachusetts Lowell, BA in Mathematics
+"""
+
+    blocks = chunk_resume_into_blocks(
+        master_resume_text=sample_master,
+        full_name="Justin Kilpatrick",
+        title="Software Engineer",
+        email="jkilpatrick50@gmail.com",
+        location="Weymouth, MA 02189",
+        skills=["python", "it support"],
+    )
+    proj_blocks = [b for b in blocks if b["type"] == "project"]
+    exp_blocks = [b for b in blocks if b["type"] == "experience"]
+    skill_blocks = [b for b in blocks if b["type"] == "skills"]
+    assert len(proj_blocks) == 5
+    assert len(exp_blocks) == 2
+    # Must NOT append duplicate raw lowercase skills-core block when master skills section exists
+    assert len(skill_blocks) == 1
+
+    sec_md = assemble_local_tailored_resume(
+        blocks=blocks,
+        job_title="Information Security Engineer",
+        company="andurilindustries",
+        job_description="Cybersecurity, SIEM, auth.log threat detection, Python, Linux, Wireshark.",
+        matched_skills=["python", "cybersecurity"],
+    )
+    assert "Targeted Summary (" not in sec_md
+    assert "### PROFESSIONAL EXPERIENCE" not in sec_md
+    assert "### TECHNICAL PROJECTS" not in sec_md
+    assert "### EDUCATION" not in sec_md
+    assert "**Skills & Technologies:** python" not in sec_md
+    assert "Automated Threat Intelligence Log Analyzer" in sec_md
+
+    # PDF must encode en-dash (\226), em-dash (\227), and bullet (\225) via WinAnsi without '?' replacement
+    pdf_bytes = render_text_to_minimal_pdf("Resume - Information Security Engineer", sec_md)
+    assert pdf_bytes.startswith(b"%PDF-1.4")
+    assert b"/WinAnsiEncoding" in pdf_bytes
+    assert b"/Helvetica-Bold" in pdf_bytes
+    assert b"\\225" in pdf_bytes  # bullet •
+    assert b"\\226" in pdf_bytes  # en-dash –
+    assert b"\\227" in pdf_bytes  # em-dash —
+    assert b"November 2025 ? Present" not in pdf_bytes
+    assert b"/Count 1" in pdf_bytes
+
+    cover_md = generate_offline_template(
+        "cover_letter",
+        {"title": "AI & Automation Intern", "company": "veeamsoftware", "description": "Build Python Playwright tools."},
+        {"full_name": "Justin Kilpatrick", "email": "jkilpatrick50@gmail.com", "master_resume_text": sample_master},
+        ["python", "automation"],
+    )
+    assert "Veeam Software" in cover_md
+    assert "JobPulse" in cover_md
+
+
 
 
 

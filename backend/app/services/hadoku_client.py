@@ -12,7 +12,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -300,8 +300,332 @@ async def mint_hadoku_resume_variant(
 
 
 # ============================================================================
-# 2. Local Resume Chunker (hadoku-resume-bot `ResumeBlock` format)
+# 2. Local Resume Chunker & Role-Aware Assembler (`ResumeBlock` format)
 # ============================================================================
+
+_CANONICAL_SKILL_CASING: Dict[str, str] = {
+    "python": "Python",
+    "typescript": "TypeScript",
+    "javascript": "JavaScript",
+    "js": "JavaScript",
+    "ts": "TypeScript",
+    "sql": "SQL",
+    "postgresql": "PostgreSQL",
+    "postgres": "PostgreSQL",
+    "mysql": "MySQL",
+    "sqlite": "SQLite",
+    "nosql": "NoSQL",
+    "mongodb": "MongoDB",
+    "redis": "Redis",
+    "supabase": "Supabase",
+    "fastapi": "FastAPI",
+    "react": "React",
+    "reactjs": "React",
+    "nextjs": "Next.js",
+    "next.js": "Next.js",
+    "nodejs": "Node.js",
+    "node.js": "Node.js",
+    "tailwind": "Tailwind CSS",
+    "tailwindcss": "Tailwind CSS",
+    "tailwind css": "Tailwind CSS",
+    "three.js": "Three.js",
+    "threejs": "Three.js",
+    "webgl": "WebGL",
+    "html": "HTML5",
+    "html5": "HTML5",
+    "css": "CSS3",
+    "css3": "CSS3",
+    "graphql": "GraphQL",
+    "rest": "REST APIs",
+    "rest api": "REST APIs",
+    "rest apis": "REST APIs",
+    "api": "REST APIs",
+    "apis": "REST APIs",
+    "websockets": "WebSockets",
+    "websocket": "WebSockets",
+    "sqlalchemy": "SQLAlchemy",
+    "pydantic": "Pydantic",
+    "asyncio": "AsyncIO",
+    "playwright": "Playwright",
+    "pytest": "Pytest",
+    "selenium": "Selenium",
+    "pandas": "Pandas",
+    "numpy": "NumPy",
+    "folium": "Folium",
+    "kotlin": "Kotlin",
+    "android": "Android",
+    "ios": "iOS",
+    "java": "Java",
+    "c++": "C++",
+    "c#": "C#",
+    ".net": ".NET",
+    "go": "Go",
+    "golang": "Go",
+    "rust": "Rust",
+    "bash": "Bash",
+    "powershell": "PowerShell",
+    "linux": "Linux",
+    "unix": "Unix",
+    "windows": "Windows",
+    "windows server": "Windows Server",
+    "active directory": "Active Directory",
+    "m365": "Microsoft 365",
+    "microsoft 365": "Microsoft 365",
+    "office 365": "Microsoft 365",
+    "dynamics 365": "Dynamics 365",
+    "sharepoint": "SharePoint",
+    "power automate": "Power Automate",
+    "servicenow": "ServiceNow",
+    "jira": "Jira",
+    "git": "Git",
+    "github": "GitHub",
+    "github actions": "GitHub Actions",
+    "ci/cd": "CI/CD",
+    "cicd": "CI/CD",
+    "docker": "Docker",
+    "kubernetes": "Kubernetes",
+    "k8s": "Kubernetes",
+    "aws": "AWS",
+    "gcp": "GCP",
+    "azure": "Azure",
+    "terraform": "Terraform",
+    "dns": "DNS",
+    "dhcp": "DHCP",
+    "tcp/ip": "TCP/IP",
+    "vpn": "VPN",
+    "vpns": "VPNs",
+    "wireshark": "Wireshark",
+    "snort": "Snort",
+    "siem": "SIEM",
+    "soc": "SOC",
+    "it support": "IT Support",
+    "help desk": "Help Desk",
+    "desktop support": "Desktop Support",
+    "cybersecurity": "Cybersecurity",
+    "information security": "Information Security",
+    "endpoint security": "Endpoint Security",
+    "networking": "Network Diagnostics",
+    "automation": "Workflow Automation",
+    "data processing": "Data Pipelines",
+    "ai": "AI / LLM Workflows",
+    "llm": "LLMs",
+    "llms": "LLMs",
+    "machine learning": "Machine Learning",
+    "ml": "Machine Learning",
+}
+
+_KNOWN_SLUG_COMPANIES: Dict[str, str] = {
+    "veeamsoftware": "Veeam Software",
+    "andurilindustries": "Anduril Industries",
+    "m3usa": "M3 USA",
+    "palantirtechnologies": "Palantir Technologies",
+    "crowdstrike": "CrowdStrike",
+    "cloudflare": "Cloudflare",
+    "databricks": "Databricks",
+    "datadog": "Datadog",
+    "hubspot": "HubSpot",
+    "smartsheet": "Smartsheet",
+    "draftkings": "DraftKings",
+}
+
+
+def format_skill_display(raw_skill: str) -> str:
+    """Normalizes raw lowercase matcher keywords (e.g. 'python', 'it support', 'm365') into crisp display casing."""
+    s = (raw_skill or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in _CANONICAL_SKILL_CASING:
+        return _CANONICAL_SKILL_CASING[low]
+    # Keep strings that already include mixed case (e.g., 'FastAPI', 'TypeScript')
+    if any(ch.isupper() for ch in s[1:]):
+        return s
+    return " ".join(w.upper() if w.lower() in ("it", "ai", "ml", "ui", "ux", "qa", "os", "db", "ip", "api", "sql", "aws", "gcp") else w.capitalize() for w in s.split())
+
+
+def format_company_display(raw_company: str) -> str:
+    """Cleans lowercase merged ATS board slugs (e.g. 'veeamsoftware' -> 'Veeam Software') while preserving normal names."""
+    c = (raw_company or "").strip()
+    if not c:
+        return "the Hiring Team"
+    low = c.lower()
+    if low in _KNOWN_SLUG_COMPANIES:
+        return _KNOWN_SLUG_COMPANIES[low]
+    if " " not in c and c.islower() and c.isalpha():
+        for suffix in ("software", "industries", "technologies", "systems", "labs", "health", "security", "analytics", "robotics", "ai"):
+            if low.endswith(suffix) and len(low) > len(suffix) + 2:
+                prefix = low[: -len(suffix)]
+                return f"{prefix.capitalize()} {'AI' if suffix == 'ai' else suffix.capitalize()}"
+        return c.capitalize()
+    return c
+
+
+def _ensure_markdown_bullets(lines: List[str]) -> str:
+    """Formats plain-text sentence lines into clean Markdown bullet points (`- ...`)."""
+    out: List[str] = []
+    for raw in lines:
+        ln = raw.strip()
+        if not ln:
+            continue
+        ln = re.sub(r"^[-•*]\s*", "", ln).strip()
+        if ln:
+            out.append(f"- {ln}")
+    return "\n".join(out)
+
+
+def _format_skills_lines(body: str) -> str:
+    """Bolds `Category:` prefixes on skills lines for clean Markdown & PDF hierarchy."""
+    formatted: List[str] = []
+    for raw in body.splitlines():
+        ln = raw.strip()
+        if not ln:
+            continue
+        if ":" in ln and not ln.startswith("**"):
+            cat, rest = ln.split(":", 1)
+            if len(cat.strip()) <= 38:
+                formatted.append(f"**{cat.strip()}:** {rest.strip()}")
+                continue
+        formatted.append(ln)
+    return "\n".join(formatted)
+
+
+def _split_projects_section(body: str, start_idx: int) -> List[Dict[str, Any]]:
+    """Splits a TECHNICAL PROJECTS section body into individual project ResumeBlocks."""
+    blocks: List[Dict[str, Any]] = []
+    paragraphs = re.split(r"\n\s*\n", body.strip())
+    idx = start_idx
+
+    for para in paragraphs:
+        lines = [ln.strip() for ln in para.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        # Detect if multiple projects were adjacent without blank lines
+        sub_items: List[Tuple[str, List[str]]] = []
+        cur_title: Optional[str] = None
+        cur_bullets: List[str] = []
+
+        for ln in lines:
+            clean_ln = re.sub(r"^#{1,4}\s*", "", ln).strip()
+            is_proj_header = (
+                not ln.startswith(("-", "•", "*"))
+                and not clean_ln.endswith(".")
+                and (
+                    "—" in clean_ln
+                    or " – " in clean_ln
+                    or ("(" in clean_ln and clean_ln.endswith(")") and len(clean_ln) < 165)
+                )
+            )
+            if is_proj_header:
+                if cur_title:
+                    sub_items.append((cur_title, cur_bullets))
+                cur_title = clean_ln
+                cur_bullets = []
+            else:
+                if cur_title is None:
+                    cur_title = clean_ln
+                else:
+                    cur_bullets.append(clean_ln)
+
+        if cur_title:
+            sub_items.append((cur_title, cur_bullets))
+
+        for title_line, b_lines in sub_items:
+            full_text_low = f"{title_line} {' '.join(b_lines)}".lower()
+            detected_tags = ["section:projects", "tier:1"]
+            for kw in (
+                "python", "sql", "sqlite", "postgresql", "typescript", "javascript", "react",
+                "fastapi", "playwright", "pytest", "chrome", "three.js", "webgl", "psutil",
+                "kotlin", "android", "jetpack compose", "ml kit", "pandas", "alpaca",
+                "folium", "security", "auth.log", "supabase", "pyinstaller", "customtkinter",
+            ):
+                if kw in full_text_low:
+                    detected_tags.append(kw.replace(" ", "-"))
+
+            short_slug = re.sub(r"[^a-z0-9]+", "-", title_line.split("—")[0].split("(")[0].lower()).strip("-")[:28] or f"proj-{idx}"
+            content_md = _ensure_markdown_bullets(b_lines) if b_lines else title_line
+            blocks.append({
+                "id": f"project-{short_slug}-{idx}",
+                "type": "project",
+                "tags": detected_tags,
+                "title": title_line[:160],
+                "content": content_md,
+                "priority": 84 - min(idx, 10),
+            })
+            idx += 1
+
+    return blocks
+
+
+def _split_experience_section(body: str, start_idx: int) -> List[Dict[str, Any]]:
+    """Splits a PROFESSIONAL EXPERIENCE section body into individual role ResumeBlocks."""
+    blocks: List[Dict[str, Any]] = []
+    paragraphs = re.split(r"\n\s*\n", body.strip())
+    idx = start_idx
+
+    for para in paragraphs:
+        lines = [ln.strip() for ln in para.splitlines() if ln.strip()]
+        if not lines:
+            continue
+
+        # Support multi-role blocks even if separated without blank lines
+        roles: List[Tuple[str, Optional[str], List[str]]] = []
+        i = 0
+        while i < len(lines):
+            ln = re.sub(r"^#{1,4}\s*", "", lines[i]).strip()
+            is_company_or_role_hdr = ("|" in ln and not ln.endswith(".") and len(ln) < 120 and not ln.startswith(("-", "•", "*")))
+            if is_company_or_role_hdr:
+                company_line = ln
+                role_line: Optional[str] = None
+                if i + 1 < len(lines):
+                    nxt = lines[i + 1].strip()
+                    if "|" in nxt and not nxt.endswith(".") and len(nxt) < 120 and not nxt.startswith(("-", "•", "*")):
+                        role_line = nxt
+                        i += 1
+                i += 1
+                b_lines: List[str] = []
+                while i < len(lines):
+                    cand = lines[i].strip()
+                    cand_clean = re.sub(r"^#{1,4}\s*", "", cand).strip()
+                    if "|" in cand_clean and not cand_clean.endswith(".") and len(cand_clean) < 120 and not cand.startswith(("-", "•", "*")):
+                        break
+                    b_lines.append(cand)
+                    i += 1
+                roles.append((company_line, role_line, b_lines))
+            else:
+                if roles:
+                    roles[-1][2].append(ln)
+                else:
+                    roles.append((ln, None, lines[i + 1 :]))
+                    break
+                i += 1
+
+        for comp_hdr, role_sub, b_lines in roles:
+            content_parts: List[str] = []
+            if role_sub:
+                content_parts.append(f"*{role_sub}*")
+            if b_lines:
+                content_parts.append(_ensure_markdown_bullets(b_lines))
+            content_md = "\n".join(content_parts).strip()
+
+            full_low = f"{comp_hdr} {role_sub or ''} {' '.join(b_lines)}".lower()
+            detected_tags = ["section:experience-primary"]
+            for kw in ("dynamics 365", "power automate", "sharepoint", "microsoft 365", "windows", "vpn", "security", "hardware", "qa"):
+                if kw in full_low:
+                    detected_tags.append(kw.replace(" ", "-"))
+
+            short_slug = re.sub(r"[^a-z0-9]+", "-", comp_hdr.split("|")[0].lower()).strip("-")[:28] or f"exp-{idx}"
+            blocks.append({
+                "id": f"experience-{short_slug}-{idx}",
+                "type": "experience",
+                "tags": detected_tags,
+                "title": comp_hdr[:120],
+                "content": content_md,
+                "priority": 88 - min(idx, 8),
+            })
+            idx += 1
+
+    return blocks
+
 
 def chunk_resume_into_blocks(
     master_resume_text: str,
@@ -323,7 +647,8 @@ def chunk_resume_into_blocks(
     blocks: List[Dict[str, Any]] = []
 
     # 1. Header block (always included)
-    contact_parts = [p for p in [location, email, phone, linkedin_url, github_url] if p and p.strip()]
+    clean_loc = re.sub(r"\s*\(remote\)\s*", "", (location or "").strip(), flags=re.IGNORECASE).strip()
+    contact_parts = [p.strip() for p in [clean_loc, email, phone, linkedin_url, github_url] if p and p.strip()]
     header_md = f"# {full_name}\n**{title}**"
     if contact_parts:
         header_md += "\n" + " | ".join(contact_parts)
@@ -336,18 +661,10 @@ def chunk_resume_into_blocks(
         "priority": 100,
     })
 
-    # 2. Summary block
-    if summary and summary.strip():
-        blocks.append({
-            "id": "summary-primary",
-            "type": "summary",
-            "tags": ["section:summary", "variant:summary"],
-            "title": f"{title} Summary",
-            "content": summary.strip(),
-            "priority": 90,
-        })
+    has_parsed_skills_section = False
+    has_parsed_summary_section = False
 
-    # 3. Parse sections from master_resume_text
+    # 2. Parse sections from master_resume_text into granular blocks
     raw_text = (master_resume_text or "").strip()
     if raw_text:
         sections = re.split(r"\n(?=#{1,3}\s+|[A-Z][A-Z\s/&]{3,}:?\n)", raw_text)
@@ -359,60 +676,216 @@ def chunk_resume_into_blocks(
             lines = sec_clean.splitlines()
             heading = re.sub(r"^#{1,4}\s*", "", lines[0]).strip().rstrip(":")
             body = "\n".join(lines[1:]).strip() if len(lines) > 1 else sec_clean
-
             h_low = heading.lower()
+
+            if any(k in h_low for k in ("project", "portfolio", "open source", "built")):
+                proj_blocks = _split_projects_section(body, idx)
+                if proj_blocks:
+                    blocks.extend(proj_blocks)
+                    idx += len(proj_blocks)
+                    continue
+
+            if any(k in h_low for k in ("experience", "employment", "work history")):
+                exp_blocks = _split_experience_section(body, idx)
+                if exp_blocks:
+                    blocks.extend(exp_blocks)
+                    idx += len(exp_blocks)
+                    continue
+
             if any(k in h_low for k in ("educat", "universit", "degree", "b.s", "m.s", "bachelor", "master")):
-                b_type = "education"
-                section_tag = "section:education"
-                prio = 60
-            elif any(k in h_low for k in ("project", "portfolio", "open source", "built")):
-                b_type = "project"
-                section_tag = "section:projects"
-                prio = 80
-            elif any(k in h_low for k in ("skill", "technolog", "stack", "certificat", "tool")):
-                b_type = "skills"
-                section_tag = "section:skills"
-                prio = 70
-            elif any(k in h_low for k in ("summar", "profile", "objective", "about")):
-                b_type = "summary"
-                section_tag = "section:summary"
-                prio = 88
-            else:
-                b_type = "experience"
-                section_tag = "section:experience-primary"
-                prio = 85
+                edu_lines = []
+                for ln in body.splitlines():
+                    ln_s = ln.strip().lstrip("-•* ").strip()
+                    if not ln_s:
+                        continue
+                    if "," in ln_s and not ln_s.startswith("**"):
+                        inst, deg = ln_s.split(",", 1)
+                        edu_lines.append(f"- **{inst.strip()}** — {deg.strip()}")
+                    else:
+                        edu_lines.append(f"- {ln_s}")
+                blocks.append({
+                    "id": f"education-main-{idx}",
+                    "type": "education",
+                    "tags": ["always", "section:education"],
+                    "title": "Education",
+                    "content": "\n".join(edu_lines) if edu_lines else body,
+                    "priority": 65,
+                })
+                idx += 1
+                continue
 
-            # Extract lowercase tech tags from content
-            detected_tags = [section_tag]
-            if b_type == "project":
-                detected_tags.append("tier:1")
-            for kw in ("python", "sql", "go", "typescript", "javascript", "react", "aws", "docker", "linux", "active directory", "servicenow", "fastapi"):
-                if kw in sec_clean.lower():
-                    detected_tags.append(kw.replace(" ", "-"))
+            if any(k in h_low for k in ("skill", "technolog", "stack", "certificat", "tool")):
+                has_parsed_skills_section = True
+                blocks.append({
+                    "id": f"skills-master-{idx}",
+                    "type": "skills",
+                    "tags": ["always", "section:skills"],
+                    "title": "Technical Skills",
+                    "content": _format_skills_lines(body),
+                    "priority": 80,
+                })
+                idx += 1
+                continue
 
-            slug_id = re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")[:28] or f"block-{idx}"
+            if any(k in h_low for k in ("summar", "profile", "objective", "about")):
+                has_parsed_summary_section = True
+                blocks.append({
+                    "id": f"summary-master-{idx}",
+                    "type": "summary",
+                    "tags": ["section:summary"],
+                    "title": "Professional Summary",
+                    "content": body,
+                    "priority": 92,
+                })
+                idx += 1
+                continue
+
+            # Generic fallback section
+            slug_id = re.sub(r"[^a-z0-9]+", "-", h_low).strip("-")[:28] or f"block-{idx}"
             blocks.append({
-                "id": f"{b_type}-{slug_id}-{idx}",
-                "type": b_type,
-                "tags": detected_tags,
-                "title": heading[:80] if heading else f"{b_type.title()} #{idx}",
-                "content": body if body else sec_clean,
-                "priority": prio,
+                "id": f"experience-{slug_id}-{idx}",
+                "type": "experience",
+                "tags": ["section:experience-primary"],
+                "title": heading[:80],
+                "content": body,
+                "priority": 82,
             })
             idx += 1
 
-    # 4. Skills block if skills list is provided
-    if skills:
+    # 3. Include profile summary block as an alternate variant (or primary if master resume had none)
+    if summary and summary.strip():
         blocks.append({
-            "id": "skills-core",
-            "type": "skills",
-            "tags": ["always", "section:skills"],
-            "title": "Core Technical Skills",
-            "content": "**Skills & Technologies:** " + ", ".join(skills),
-            "priority": 75,
+            "id": "summary-primary",
+            "type": "summary",
+            "tags": ["section:summary", "variant:summary"],
+            "title": f"{title} Summary",
+            "content": summary.strip(),
+            "priority": 89 if has_parsed_summary_section else 92,
         })
 
+    # 4. Fallback skills block ONLY when master_resume_text did not already provide a rich Technical Skills section
+    if skills and not has_parsed_skills_section:
+        clean_skills = []
+        seen_sk = set()
+        for sk in skills:
+            disp = format_skill_display(sk)
+            if disp and disp.lower() not in seen_sk:
+                seen_sk.add(disp.lower())
+                clean_skills.append(disp)
+        if clean_skills:
+            blocks.append({
+                "id": "skills-core",
+                "type": "skills",
+                "tags": ["always", "section:skills"],
+                "title": "Core Technical Skills",
+                "content": "**Core Technologies:** " + ", ".join(clean_skills),
+                "priority": 75,
+            })
+
     return blocks
+
+
+def _classify_resume_focus(job_title: str, job_description: str) -> str:
+    """Classifies target role focus to tailor headline, summary emphasis, skill ordering, and section order."""
+    t_low = (job_title or "").lower()
+    jd_low = f"{t_low} {(job_description or '')[:1500].lower()}"
+
+    if any(k in t_low for k in ("help desk", "helpdesk", "it support", "desktop support", "field technician", "service desk", "it specialist", "system administrator", "systems administrator", "sysadmin", "network")):
+        return "it_ops"
+    if any(k in t_low for k in ("security", "cyber", "soc ", "infosec", "threat", "iam")):
+        return "security"
+    if any(k in t_low for k in ("android", "mobile", "kotlin")):
+        return "mobile"
+    if any(k in t_low for k in ("data", "quant", "analytics", "machine learning", "ml ", "ai ", "automation")):
+        return "ai_data"
+    if any(k in jd_low for k in ("active directory", "help desk", "service desk", "endpoint support", "ticketing")) and "software engineer" not in t_low and "developer" not in t_low:
+        return "it_ops"
+    return "swe"
+
+
+def _reorder_skills_for_focus(skills_md: str, focus: str) -> str:
+    """Orders skill categories so the most relevant lines appear at the top for the target role."""
+    lines = [ln.strip() for ln in skills_md.splitlines() if ln.strip()]
+    if len(lines) <= 2:
+        return skills_md
+
+    def _line_rank(ln: str) -> int:
+        low = ln.lower()
+        if focus in ("it_ops", "security"):
+            if "certif" in low:
+                return 0
+            if "it, security" in low or "infrastructure" in low:
+                return 1
+            if "language" in low:
+                return 2
+            if "backend" in low or "automation" in low:
+                return 3
+            return 4
+        else:
+            if "language" in low:
+                return 0
+            if "framework" in low:
+                return 1
+            if "backend" in low or "data" in low or "automation" in low:
+                return 2
+            if "it, security" in low or "infrastructure" in low:
+                return 3
+            if "certif" in low:
+                return 4
+            return 5
+
+    return "\n".join(sorted(lines, key=_line_rank))
+
+
+def _tailor_summary_for_job(
+    base_summary: str,
+    focus: str,
+    matched_skills: Optional[List[str]],
+) -> str:
+    """Crafts a natural, truthful, recruiter-ready summary tailored to the role's technical focus."""
+    clean_matched: List[str] = []
+    seen = set()
+    for s in (matched_skills or []):
+        disp = format_skill_display(s)
+        if disp and disp.lower() not in seen:
+            seen.add(disp.lower())
+            clean_matched.append(disp)
+
+    if focus == "security":
+        return (
+            "Security-focused Software Engineer and IT professional holding a Google Cybersecurity Professional Certificate "
+            "and a B.A. in Mathematics. Experienced in Python security automation, threat-log parsing, network/VPN diagnostics, "
+            "endpoint hardening, and local-first systems architecture across Windows and Linux environments."
+        )
+    if focus == "it_ops":
+        return (
+            "Enterprise IT and Systems Engineering professional combining hands-on endpoint administration, hardware/PCB root-cause diagnostics, "
+            "and workflow automation across Microsoft 365, Dynamics 365 CRM, Active Directory, Power Automate, and Python. "
+            "Holds a Google Cybersecurity Professional Certificate and a B.A. in Mathematics."
+        )
+    if focus == "ai_data":
+        focus_skills = ", ".join(clean_matched[:4]) if len(clean_matched) >= 2 else "Python, FastAPI, TypeScript, SQL, and Playwright"
+        return (
+            f"Software & Automation Engineer with a B.A. in Mathematics specializing in {focus_skills}. "
+            "Proven track record architecting AI-assisted workflow platforms, multi-source async data pipelines, "
+            "quantitative trading engines, and automated Pytest/Playwright verification suites."
+        )
+    if focus == "mobile":
+        return (
+            "Full-Stack and Mobile Software Engineer experienced in Kotlin, Jetpack Compose, Android CameraX, Google ML Kit, "
+            "Python (FastAPI), TypeScript, and React. Builds resilient, test-backed client and backend systems grounded in "
+            "a B.A. in Mathematics and hands-on hardware/device diagnostics."
+        )
+
+    # Default SWE focus
+    if len(clean_matched) >= 3:
+        stack_highlight = ", ".join(clean_matched[:5])
+        return (
+            f"Full-Stack Software Engineer with a B.A. in Mathematics building production-grade web applications, async APIs, "
+            f"and developer automation using {stack_highlight}. Combines end-to-end architecture and automated testing "
+            "(Pytest, Playwright) with deep systems troubleshooting and Google Cybersecurity fundamentals."
+        )
+    return base_summary
 
 
 def assemble_local_tailored_resume(
@@ -423,42 +896,98 @@ def assemble_local_tailored_resume(
     matched_skills: Optional[List[str]] = None,
 ) -> str:
     """
-    Selects and orders the most relevant ResumeBlocks for a target job posting
-    when generating a customized resume from local candidate blocks.
+    Selects and orders the most relevant ResumeBlocks for a target job posting,
+    producing clean, recruiter-ready Markdown with zero duplicate headers or raw debug tags.
     """
+    focus = _classify_resume_focus(job_title, job_description)
     jd_lower = f"{job_title} {company} {job_description}".lower()
     jd_words = set(re.findall(r"[a-z0-9+#.-]{2,}", jd_lower))
+
+    # Domain synonym boosts so individual projects rank accurately for specialized roles
+    domain_boost_rules = [
+        (("security", "cyber", "soc", "threat", "siem", "log", "infosec", "incident", "firewall"), ("threat", "auth.log", "security", "loopback", "folium"), 26.0),
+        (("android", "mobile", "kotlin", "camerax", "compose", "ios"), ("snoozeshield", "kotlin", "android", "jetpack"), 32.0),
+        (("quant", "trading", "finance", "fintech", "financial", "data", "analytics", "pandas"), ("trading", "alpaca", "pandas", "ema", "ledger"), 24.0),
+        (("ai", "llm", "agent", "automation", "qa", "playwright", "testing", "scraping", "browser", "extension"), ("jobpulse", "playwright", "chrome", "telemetry", "token"), 22.0),
+        (("fullstack", "full-stack", "react", "typescript", "fastapi", "frontend", "backend", "web"), ("nexus", "jobpulse", "fastapi", "react", "typescript"), 18.0),
+        (("desktop", "windows", "gui", "packaging", "cloud", "supabase"), ("tabit", "supabase", "pyinstaller", "customtkinter"), 14.0),
+    ]
 
     def score_block(b: Dict[str, Any]) -> float:
         if "always" in b.get("tags", []):
             return 1000.0 + b.get("priority", 50)
-        text_words = set(re.findall(r"[a-z0-9+#.-]{2,}", f"{b.get('title', '')} {b.get('content', '')}".lower()))
+        b_text = f"{b.get('title', '')} {b.get('content', '')}".lower()
+        text_words = set(re.findall(r"[a-z0-9+#.-]{2,}", b_text))
         overlap = len(jd_words.intersection(text_words))
-        return float(b.get("priority", 50)) + (overlap * 4.5)
+        score = float(b.get("priority", 50)) + (overlap * 3.5)
+        for q_terms, b_terms, boost in domain_boost_rules:
+            if any(qt in jd_lower for qt in q_terms) and any(bt in b_text for bt in b_terms):
+                score += boost
+        return score
 
-    scored = sorted(blocks, key=score_block, reverse=True)
-    headers = [b for b in scored if b["type"] == "header"]
-    summaries = [b for b in scored if b["type"] == "summary"][:1]
-    experiences = [b for b in scored if b["type"] == "experience"][:4]
-    projects = [b for b in scored if b["type"] == "project"][:4]
-    skill_blocks = [b for b in scored if b["type"] == "skills"][:2]
-    education = [b for b in scored if b["type"] == "education"][:2]
+    headers = [b for b in blocks if b["type"] == "header"]
+    summaries = sorted([b for b in blocks if b["type"] == "summary"], key=score_block, reverse=True)[:1]
+    # Preserve chronological order for professional experience, relevance order for top 4 projects
+    experiences = [b for b in blocks if b["type"] == "experience"][:3]
+    projects = sorted([b for b in blocks if b["type"] == "project"], key=score_block, reverse=True)[:4]
+    skill_blocks = [b for b in blocks if b["type"] == "skills"][:1]
+    education = [b for b in blocks if b["type"] == "education"][:1]
+
+    # Tailor header subtitle subtly to match role family while staying 100% truthful
+    role_headlines = {
+        "swe": "Software Engineer",
+        "ai_data": "Software & Automation Engineer",
+        "security": "Cybersecurity & Software Engineer",
+        "it_ops": "IT Systems & Automation Specialist",
+        "mobile": "Software Engineer — Mobile & Full-Stack",
+    }
+    target_headline = role_headlines.get(focus, "Software Engineer")
 
     parts: List[str] = []
     for h in headers:
-        parts.append(h["content"])
-    if summaries:
-        parts.append(f"## Targeted Summary ({job_title} @ {company})\n" + summaries[0]["content"])
-    if skill_blocks:
-        parts.append("## Technical Skills\n" + "\n\n".join(b["content"] for b in skill_blocks))
-    if experiences:
-        parts.append("## Professional Experience\n" + "\n\n".join(f"### {b['title']}\n{b['content']}" for b in experiences))
-    if projects:
-        parts.append("## Selected Projects\n" + "\n\n".join(f"### {b['title']}\n{b['content']}" for b in projects))
-    if education:
-        parts.append("## Education\n" + "\n\n".join(f"### {b['title']}\n{b['content']}" for b in education))
+        h_lines = h["content"].splitlines()
+        if len(h_lines) >= 2 and h_lines[1].startswith("**"):
+            h_lines[1] = f"**{target_headline}**"
+        parts.append("\n".join(h_lines))
 
-    return "\n\n---\n\n".join(parts)
+    base_sum = summaries[0]["content"] if summaries else ""
+    tailored_sum = _tailor_summary_for_job(base_sum, focus, matched_skills)
+    if tailored_sum:
+        parts.append(f"## Professional Summary\n{tailored_sum}")
+
+    if skill_blocks:
+        reordered_skills = _reorder_skills_for_focus(skill_blocks[0]["content"], focus)
+        parts.append(f"## Technical Skills\n{reordered_skills}")
+
+    exp_section = (
+        "## Professional Experience\n"
+        + "\n\n".join(f"### {b['title']}\n{b['content']}" for b in experiences)
+        if experiences
+        else ""
+    )
+    proj_section = (
+        "## Technical Projects\n"
+        + "\n\n".join(f"### {b['title']}\n{b['content']}" for b in projects)
+        if projects
+        else ""
+    )
+
+    # Lead with Technical Projects for SWE/AI/Mobile roles, or Professional Experience for IT/Security Ops roles
+    if focus in ("it_ops",):
+        if exp_section:
+            parts.append(exp_section)
+        if proj_section:
+            parts.append(proj_section)
+    else:
+        if proj_section:
+            parts.append(proj_section)
+        if exp_section:
+            parts.append(exp_section)
+
+    if education:
+        parts.append("## Education\n" + "\n\n".join(b["content"] for b in education))
+
+    return "\n\n".join(parts)
 
 
 # ============================================================================
