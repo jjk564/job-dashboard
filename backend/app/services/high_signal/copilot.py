@@ -22,6 +22,7 @@ from ...models_high_signal import (
 )
 from ..job_fetcher import search_aggregated_jobs
 from ..matcher import analyze_job_fit
+from ..scam_detector import detect_scam_signals
 from .tier_freshness import (
     classify_target_tier,
     compute_high_signal_score,
@@ -305,6 +306,7 @@ async def run_quality_first_copilot(
 
     filtered_stale_or_repost = 0
     filtered_tier_mismatch = 0
+    filtered_scam_risk = 0
     scored_candidates: List[tuple[int, HighSignalTarget, str]] = []
 
     for raw in raw_jobs:
@@ -313,6 +315,11 @@ async def run_quality_first_copilot(
         url = (raw.get("url") or "").strip().lower()
         key = f"{title.lower()}|{company.lower()}"
         if not title or not company or key in existing_keys or (url and url in existing_urls):
+            continue
+
+        scam_eval = detect_scam_signals(raw)
+        if scam_eval["is_high_risk"]:
+            filtered_scam_risk += 1
             continue
 
         target, draft = build_target_from_raw(raw, profile, skills, projects)
@@ -375,6 +382,7 @@ async def run_quality_first_copilot(
         "scanned_count": len(raw_jobs),
         "filtered_stale_or_repost": filtered_stale_or_repost,
         "filtered_tier_mismatch": filtered_tier_mismatch,
+        "filtered_scam_risk": filtered_scam_risk,
         "queued_new_count": len(queued_dicts),
         "queued_targets": queued_dicts,
         "pacing": updated_pacing,

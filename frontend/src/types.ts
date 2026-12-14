@@ -83,6 +83,12 @@ export interface BotTrap {
   action_required: string;
 }
 
+export interface ScamSignal {
+  code: string;
+  severity: 'high' | 'medium';
+  reason: string;
+}
+
 export interface Job {
   id: number;
   title: string;
@@ -223,6 +229,9 @@ export interface DiscoveredJob {
   role_level?: RoleLevel | null;
   role_discipline?: RoleDiscipline;
   bot_traps?: BotTrap[];
+  scam_risk?: 'high' | 'medium' | 'low';
+  scam_score?: number;
+  scam_signals?: ScamSignal[];
 }
 
 export interface Metrics {
@@ -370,6 +379,7 @@ export interface HighSignalCopilotSummary {
   scanned_count: number;
   filtered_stale_or_repost: number;
   filtered_tier_mismatch: number;
+  filtered_scam_risk?: number;
   queued_new_count: number;
   queued_targets: {
     id: number;
@@ -397,4 +407,48 @@ export interface HighSignalAnalytics {
   outreach_reply_rate_percent: number;
   outreach_sent_total: number;
   tier_breakdown: Record<string, { total: number; applied: number; interviewing: number }>;
+}
+
+export interface RecruiterVerificationResult {
+  input: string;
+  extracted_address: string;
+  domain: string;
+  likely_official_domain?: string | null;
+  verdict: 'scam_likely' | 'suspicious' | 'verified_in_pipeline' | 'unverified';
+  verdict_label: string;
+  risk_score: number;
+  matched_applications: {
+    id: number;
+    title: string;
+    company: string;
+    status: string;
+    url: string;
+    applied_at?: string | null;
+    source_table: 'pipeline' | 'high_signal';
+  }[];
+  rdap: {
+    checked: boolean;
+    domain: string;
+    registered_at?: string | null;
+    age_days?: number | null;
+    registrar?: string | null;
+  };
+  findings: {
+    severity: 'critical' | 'high' | 'medium' | 'ok';
+    title: string;
+    detail: string;
+  }[];
+}
+
+export interface PipelineScamAuditItem {
+  id: number;
+  title: string;
+  company: string;
+  status: string;
+  source: string;
+  url: string;
+  applied_at?: string | null;
+  risk_level: 'high' | 'medium' | 'low';
+  risk_score: number;
+  signals: ScamSignal[];
 }

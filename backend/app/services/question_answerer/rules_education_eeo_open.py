@@ -30,7 +30,7 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
     edu_start_year = "2015" if is_secondary_school else "2016"
     edu_end_year = "2026" if is_secondary_school else "2018"
 
-    if any(k in q for k in ("high school", "ged", "high-school")):
+    if re.search(r"\bhigh[\s-]school\b|\bged\b", q):
         opt = _match_option(options, ["yes", "completed", "graduated"])
         return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
 

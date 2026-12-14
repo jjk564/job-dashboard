@@ -28,7 +28,9 @@ from ..schemas_high_signal import (
     OutreachTouchpointUpdate,
     PortfolioProjectCreate,
     PortfolioProjectUpdate,
+    RecruiterVerifyRequest,
 )
+from ..services.scam_detector import detect_scam_signals, verify_recruiter_sender
 from ..services.high_signal import (
     STARTER_BUILDS,
     build_target_from_raw,
@@ -539,3 +541,59 @@ async def generate_outreach_preview(
 @router.get("/analytics")
 async def get_signal_analytics(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     return await compute_signal_analytics(db)
+
+
+# ---------------------------------------------------------------------------
+# Scam & Shell-Listing Shield + Live RDAP Recruiter Domain Verifier
+# ---------------------------------------------------------------------------
+
+@router.post("/verify-sender")
+async def verify_inbound_recruiter_sender(
+    payload: RecruiterVerifyRequest,
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Verifies an inbound recruiter email/domain against jobs.db history + live RDAP domain age."""
+    if not payload.sender or not payload.sender.strip():
+        raise HTTPException(status_code=400, detail="Please enter an email address or domain to verify")
+    return await verify_recruiter_sender(
+        sender_input=payload.sender.strip(),
+        db=db,
+        company_claim=payload.company,
+    )
+
+
+@router.get("/scam-audit")
+async def audit_pipeline_for_scams(db: AsyncSession = Depends(get_db)) -> List[Dict[str, Any]]:
+    """Audits active Pipeline jobs (TO_APPLY, APPLIED, INTERVIEWING) for scam / shell-listing signals."""
+    res = await db.execute(
+        select(Job)
+        .where(Job.status.in_(["TO_APPLY", "APPLIED", "INTERVIEWING"]))
+        .order_by(Job.updated_at.desc())
+    )
+    flagged = []
+    for j in res.scalars().all():
+        scam = detect_scam_signals({
+            "title": j.title,
+            "company": j.company,
+            "url": j.url,
+            "description": j.description,
+            "source": j.source,
+            "salary_min": j.salary_min,
+            "salary_max": j.salary_max,
+        })
+        if scam["signals"]:
+            flagged.append({
+                "id": j.id,
+                "title": j.title,
+                "company": j.company,
+                "status": j.status,
+                "source": j.source,
+                "url": j.url or "",
+                "applied_at": j.applied_at.isoformat() if j.applied_at else None,
+                "risk_level": scam["risk_level"],
+                "risk_score": scam["risk_score"],
+                "signals": scam["signals"],
+            })
+    flagged.sort(key=lambda item: item["risk_score"], reverse=True)
+    return flagged
+

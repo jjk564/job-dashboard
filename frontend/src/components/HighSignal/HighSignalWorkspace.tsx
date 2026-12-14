@@ -6,6 +6,7 @@ import {
   Send,
   BarChart3,
   ShieldCheck,
+  ShieldAlert,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -26,8 +27,9 @@ import { FocusQueuePanel } from './FocusQueuePanel';
 import { AirtightBuildsPanel } from './AirtightBuildsPanel';
 import { WarmOutreachPanel } from './WarmOutreachPanel';
 import { SignalAnalyticsPanel } from './SignalAnalyticsPanel';
+import { ScamShieldPanel } from './ScamShieldPanel';
 
-type SubTab = 'focus' | 'builds' | 'outreach' | 'analytics';
+type SubTab = 'focus' | 'builds' | 'outreach' | 'analytics' | 'shield';
 
 interface HighSignalWorkspaceProps {
   onJobPromoted: (job: Job) => void;
@@ -230,6 +232,7 @@ export const HighSignalWorkspace: React.FC<HighSignalWorkspaceProps> = ({ onJobP
           { id: 'builds', label: `Airtight Builds (${projects.length})`, icon: FolderGit2 },
           { id: 'outreach', label: `Warm Outreach (${touchpoints.length})`, icon: Send },
           { id: 'analytics', label: 'Signal Analytics & Caps', icon: BarChart3 },
+          { id: 'shield', label: 'Scam Shield', icon: ShieldAlert },
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -353,6 +356,8 @@ export const HighSignalWorkspace: React.FC<HighSignalWorkspaceProps> = ({ onJobP
           }}
         />
       )}
+
+      {subTab === 'shield' && <ScamShieldPanel />}
     </div>
   );
 };

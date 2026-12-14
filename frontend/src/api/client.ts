@@ -18,6 +18,8 @@ import {
   OutreachTouchpoint,
   HighSignalCopilotSummary,
   HighSignalAnalytics,
+  RecruiterVerificationResult,
+  PipelineScamAuditItem,
 } from '../types';
 
 const API_BASE = '/api';
@@ -693,6 +695,25 @@ export const api = {
     async getAnalytics(): Promise<HighSignalAnalytics> {
       const res = await fetch(`${API_BASE}/high-signal/analytics`);
       if (!res.ok) throw new Error('Failed to load High-Signal analytics');
+      return res.json();
+    },
+
+    async verifySender(payload: { sender: string; company?: string }): Promise<RecruiterVerificationResult> {
+      const res = await fetch(`${API_BASE}/high-signal/verify-sender`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || 'Failed to verify recruiter sender');
+      }
+      return res.json();
+    },
+
+    async getScamAudit(): Promise<PipelineScamAuditItem[]> {
+      const res = await fetch(`${API_BASE}/high-signal/scam-audit`);
+      if (!res.ok) throw new Error('Failed to run pipeline scam audit');
       return res.json();
     },
   },

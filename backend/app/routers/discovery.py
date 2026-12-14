@@ -5,6 +5,7 @@ from ..services.job_fetcher import search_aggregated_jobs
 from ..services.job_extractor import extract_job_from_url
 from ..services.role_classifier import classify_role
 from ..services.bot_trap_detector import detect_bot_traps
+from ..services.scam_detector import detect_scam_signals
 
 router = APIRouter(prefix="/api/discovery", tags=["Discovery"])
 
@@ -45,6 +46,10 @@ async def search_jobs(
         j_copy["role_level"] = classified["level"]
         j_copy["role_discipline"] = classified["discipline"]
         j_copy["bot_traps"] = detect_bot_traps(j.get("description", ""))
+        scam_eval = detect_scam_signals(j)
+        j_copy["scam_risk"] = scam_eval["risk_level"]
+        j_copy["scam_score"] = scam_eval["risk_score"]
+        j_copy["scam_signals"] = scam_eval["signals"]
         if track and track in ("ic", "manager") and classified["track"] != track:
             continue
         enriched.append(j_copy)

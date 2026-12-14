@@ -219,3 +219,95 @@ async def test_quality_first_copilot_filters_and_caps():
         assert cfg["filtered_stale_or_repost"] == 1
         assert cfg["filtered_tier_mismatch"] == 1
         assert cfg["queued_new_count"] <= 3
+
+
+@pytest.mark.asyncio
+async def test_scam_shield_detector_and_recruiter_verifier():
+    from app.services.scam_detector import detect_scam_signals, verify_recruiter_sender
+
+    # 1. Intuit QuickBooks Workforce disposable trial URL
+    intuit_bait = detect_scam_signals({
+        "title": "junior software engineer",
+        "company": "EnergyAlliance",
+        "source": "indeed",
+        "salary_min": 3300,
+        "salary_max": 3405,
+        "url": "https://workforce.intuit.com/recruiting/energyalliance-6e37cac8798e468e/39f29434",
+        "description": "EnergyAlliance is seeking a junior software engineer...",
+    })
+    assert intuit_bait["is_high_risk"] is True
+    assert any(s["code"] == "intuit_workforce_trial" for s in intuit_bait["signals"])
+
+    # 2. Stolen job description mismatch (Thinkbrg posting Corporate Tools' listing)
+    stolen = detect_scam_signals({
+        "title": "Junior Software Engineer",
+        "company": "Thinkbrg",
+        "source": "ziprecruiter",
+        "url": "https://www.ziprecruiter.com/c/Corporate-Tools/Job/Junior-Software-Engineer",
+        "description": "Junior Software Engineer (Remote) at Thinkbrg. Overview Corporate Tools is hiring a Junior Software Engineer. You will be a traditional company employee.",
+    })
+    assert stolen["is_high_risk"] is True
+    assert any(s["code"] == "stolen_description_mismatch" for s in stolen["signals"])
+
+    # 3. Clean legitimate ATS listing
+    legit = detect_scam_signals({
+        "title": "Software Engineer, Backend",
+        "company": "Stripe",
+        "source": "company_boards",
+        "salary_min": 135000,
+        "salary_max": 175000,
+        "url": "https://boards.greenhouse.io/stripe/jobs/551234",
+        "description": "Stripe is hiring a Software Engineer to build resilient payment APIs in Python and Go.",
+    })
+    assert legit["is_high_risk"] is False
+    assert legit["risk_level"] == "low"
+
+    # 4. Recruiter verifier catches 5-day-old lookalike domain chesapeakecontrolscareers.com
+    async with HSSessionLocal() as db:
+        ver = await verify_recruiter_sender(
+            sender_input="Gabrielle Rossi <gabrielle@chesapeakecontrolscareers.com>",
+            db=db,
+            rdap_override={
+                "checked": True,
+                "domain": "chesapeakecontrolscareers.com",
+                "registered_at": "2026-12-09T20:49:52Z",
+                "age_days": 5,
+                "registrar": "Squarespace Domains II LLC",
+            },
+        )
+        assert ver["verdict"] == "scam_likely"
+        assert ver["likely_official_domain"] == "chesapeakecontrols.com"
+        assert ver["risk_score"] >= 80
+
+
+def test_ziprecruiter_open_ended_essay_not_hijacked_by_ged():
+    from app.services.question_answerer import answer_single_question
+
+    essay_q = (
+        "Tell us about an LLM-powered application or agent you built that real users depend on. "
+        "What problem did it solve, who used it, and how did you handle evaluation, monitoring, "
+        "and cost once it was live? Include something that didn’t work as expected and what you changed."
+    )
+    res = answer_single_question(
+        essay_q,
+        {"title": "AI Engineer", "company": "TestCo"},
+        {"full_name": "Justin Kilpatrick"},
+        ["Python"],
+        field_type="textarea",
+        required=True,
+    )
+    assert res["confidence"] == "needs_generation"
+    assert res["answer"] != "Yes"
+
+    # Real High School / GED question still answers Yes
+    ged_res = answer_single_question(
+        "Do you have a High School Diploma or GED?",
+        {"title": "AI Engineer", "company": "TestCo"},
+        {"full_name": "Justin Kilpatrick"},
+        ["Python"],
+        options=["Yes", "No"],
+        field_type="radio",
+        required=True,
+    )
+    assert ged_res["answer"] == "Yes"
+

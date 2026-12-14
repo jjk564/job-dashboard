@@ -136,6 +136,59 @@ def answer_single_question(
         is_yes_no_options=is_yes_no_options,
     )
 
+    # Open-Ended Narrative / Behavioral / Technical Essay Guard:
+    # Multi-sentence or narrative prompts (e.g. ZipRecruiter's "Tell us about an LLM-powered application
+    # or agent you built... Include something that didn't work as expected and what you changed.") MUST
+    # route straight to the Question-Aware Generator instead of colliding with short form-field substring
+    # rules like "ged" (in "changed"), "email", "location", "country", "race" (in "trace"), or "degree".
+    is_conditional_if_yes = bool(
+        re.search(
+            r"^\s*if\s+(?:yes|so|applicable|you\s+(?:answered|selected|checked)\s+yes)\b"
+            r"|\bif\s+yes\s*,\s*(?:please\s+)?(?:provide|list|specify|explain|describe|state|give|share|enter)\b",
+            q,
+        )
+    )
+    is_cover_or_summary = bool(
+        re.search(r"^\s*(?:cover\s+letter|professional\s+summary|profile\s+summary|summary|bio)\b", q)
+    )
+    is_narrative_essay_prompt = (
+        options is None
+        and ftype in ("textarea", "text")
+        and not is_conditional_if_yes
+        and not is_cover_or_summary
+        and (
+            bool(
+                re.search(
+                    r"\b(?:tell\s+us\s+about|tell\s+me\s+about|walk\s+us\s+through|walk\s+me\s+through|"
+                    r"describe\s+(?:a|an|the|how|your)|give\s+(?:us\s+)?an\s+example|share\s+an\s+example|"
+                    r"what\s+problem\s+did\s+it\s+solve|how\s+did\s+you\s+handle|didn['’]?t\s+work\s+as\s+expected|"
+                    r"most\s+challenging\s+(?:project|problem|bug|system)|explain\s+how\s+you\s+(?:built|designed|solved))\b",
+                    q,
+                )
+            )
+            or (
+                ftype == "textarea"
+                and len(q) >= 110
+                and (q_raw.count("?") + q_raw.count(".")) >= 2
+                and not any(
+                    legal_k in q
+                    for legal_k in (
+                        "non-compete", "noncompete", "non-disclosure", "restrictive covenant",
+                        "sponsorship", "authorized to work", "privacy policy", "terms and conditions",
+                        "certify that", "background check", "disability", "veteran",
+                    )
+                )
+            )
+        )
+    )
+    if is_narrative_essay_prompt:
+        return {
+            "question": q_raw,
+            "answer": "",
+            "category": "technical_open_ended",
+            "confidence": "needs_generation",
+        }
+
     res = match_compliance_and_identity(ctx)
     if res is not None:
         return res

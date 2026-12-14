@@ -91,3 +91,9 @@ class OutreachDraftRequest(BaseModel):
 class HighSignalCopilotRunRequest(BaseModel):
     force_refresh: bool = False
     query_override: Optional[str] = None
+
+
+class RecruiterVerifyRequest(BaseModel):
+    sender: str
+    company: Optional[str] = None
+

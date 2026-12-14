@@ -34,6 +34,7 @@ from ..models import (
 )
 from .ai_generator import generate_ai_document, generate_offline_template
 from .bot_trap_detector import detect_bot_traps, merge_bot_traps
+from .scam_detector import detect_scam_signals
 from .browser_assistant import attempt_autonomous_submission, classify_ats_url, resolve_direct_ats_url
 from .expiration_checker import check_job_expiration
 from .hadoku_client import get_hadoku_user_key
@@ -1039,6 +1040,12 @@ async def run_autopilot_cycle(
                         if classified.get("discipline") in ("adjacent", "unknown") and not _TECH_TITLE_WORD_RE.search(title):
                             logger.debug(f"[AUTOPILOT FILTER] Excluding non-engineering job: '{title}'")
                             continue
+
+                    # 2.5 Scam & Shell-Listing Shield: Automatically skip high-risk fake/harvester listings
+                    scam_eval = detect_scam_signals(item)
+                    if scam_eval["is_high_risk"]:
+                        logger.info(f"[AUTOPILOT SCAM SHIELD] Skipping high-risk listing '{title}' at '{company}': {scam_eval['signals']}")
+                        continue
 
                     scored = score_job_for_search_profile(
                         title=title,

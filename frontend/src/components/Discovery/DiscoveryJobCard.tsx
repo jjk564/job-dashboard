@@ -77,6 +77,30 @@ export const DiscoveryJobCard: React.FC<DiscoveryJobCardProps> = ({
           {job.title}
         </h3>
 
+        {/* Scam & Shell-Listing Shield Indicator */}
+        {job.scam_signals && job.scam_signals.length > 0 && (
+          <div
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] flex items-start space-x-1.5 border ${
+              job.scam_risk === 'high'
+                ? 'bg-rose-950/70 border-rose-500/50 text-rose-200'
+                : 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+            }`}
+            title={job.scam_signals.map((s) => s.reason).join(' | ')}
+          >
+            <ShieldAlert
+              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                job.scam_risk === 'high' ? 'text-rose-400' : 'text-amber-400'
+              }`}
+            />
+            <span className="line-clamp-2 leading-snug">
+              <strong className={job.scam_risk === 'high' ? 'text-rose-300' : 'text-amber-300'}>
+                {job.scam_risk === 'high' ? 'High Scam Risk:' : 'Suspicious Listing:'}
+              </strong>{' '}
+              {job.scam_signals[0].reason}
+            </span>
+          </div>
+        )}
+
         {/* Bot Trap Alert Indicator */}
         {job.bot_traps && job.bot_traps.length > 0 && (
           <div
