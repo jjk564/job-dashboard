@@ -20,6 +20,7 @@ TIER_1_SWE_RE = re.compile(
     r"python\s+(?:engineer|developer)|"
     r"api\s+(?:engineer|developer)|"
     r"data\s+engineer|analytics\s+engineer|pipeline\s+engineer|"
+    r"data\s+analyst|business\s+intelligence(?:\s+analyst)?|bi\s+analyst|reporting\s+analyst|analytics\s+analyst|"
     r"automation\s+engineer|test\s+automation\s+engineer|qa\s+automation\s+engineer|sdet|"
     r"platform\s+engineer|application\s+developer|systems\s+software\s+engineer"
     r")\b",
@@ -34,7 +35,10 @@ TIER_2_HYBRID_RE = re.compile(
     r"systems?\s+engineer|devops\s+engineer|site\s+reliability\s+engineer|sre|"
     r"hardware[\s/-]+software|embedded\s+test|manufacturing\s+test\s+engineer|"
     r"it\s+automation|internal\s+tools\s+engineer|developer\s+support\s+engineer|"
-    r"technical\s+solutions|cloud\s+support\s+engineer|operations\s+engineer"
+    r"technical\s+solutions|cloud\s+support\s+engineer|operations\s+engineer|"
+    r"it(?:\s+operations|\s+support)?\s+analyst|operations\s+analyst|systems?\s+analyst|"
+    r"technical\s+operations\s+analyst|service\s*desk(?:\s+analyst)?|noc\s+analyst|"
+    r"tier\s*(?:ii|2)\s+(?:it|support|operations|technical|service\s*desk|help\s*desk)"
     r")\b",
     re.IGNORECASE,
 )

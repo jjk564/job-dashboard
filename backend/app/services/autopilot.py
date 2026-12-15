@@ -627,7 +627,10 @@ _NON_SOFTWARE_TITLE_RE = re.compile(
 
 _TECH_TITLE_WORD_RE = re.compile(
     r"\b(?:software|developer|swe|sde|ai|ml|machine\s+learning|llm|nlp|data\s+engineer|"
-    r"data\s+scientist|full[\s-]?stack|back[\s-]?end|front[\s-]?end|python|typescript|"
+    r"data\s+scientist|data\s+analyst|business\s+intelligence|bi\s+analyst|analytics\s+analyst|"
+    r"reporting\s+analyst|it\s+analyst|operations\s+analyst|it\s+operations|systems?\s+analyst|"
+    r"service\s*desk|help\s*desk|desktop\s+support|technical\s+support|it\s+support|tier\s*(?:ii|2)|"
+    r"full[\s-]?stack|back[\s-]?end|front[\s-]?end|python|typescript|"
     r"devops|sre|cloud|platform|systems|security|cybersecurity|automation|research\s+engineer|"
     r"forward\s+deployed|product\s+engineer|ai\s+engineer|ml\s+engineer|qa|sdet|test\s+engineer)\b",
     re.IGNORECASE,
@@ -784,17 +787,63 @@ async def _fast_scrape_for_profile(
             timeout_sec=10.0,
         ))
 
+    # 4. Supplemental target role queries (Data Analyst, Business Intelligence Analyst, Tier II IT / Operations Analyst)
+    #    Run concurrently when no explicit single query_override was forced so these analyst/ops tracks are always scraped!
+    if not query_override:
+        supplemental_queries = (
+            "data analyst",
+            "business intelligence analyst",
+            "tier 2 it operations analyst",
+        )
+        for sq in supplemental_queries:
+            if use_all or "company_boards" in active_sources_set:
+                tasks.append(_safe_named_fetch(
+                    "company_boards",
+                    fetch_company_boards_jobs(sq, us_only=us_only, location=location, include_remote=include_remote),
+                    timeout_sec=16.0,
+                ))
+            if use_all or "simplify" in active_sources_set:
+                tasks.append(_safe_named_fetch(
+                    "simplify",
+                    fetch_simplify_jobs(sq, us_only=us_only, location=location, include_remote=include_remote),
+                    timeout_sec=10.0,
+                ))
+            if use_all or "hadoku" in active_sources_set:
+                tasks.append(_safe_named_fetch(
+                    "hadoku",
+                    fetch_hadoku_scraper_jobs(sq, us_only=us_only, location=location, include_remote=include_remote),
+                    timeout_sec=10.0,
+                ))
+            if use_all or "indeed" in active_sources_set:
+                tasks.append(_safe_named_fetch(
+                    "indeed",
+                    fetch_indeed_jobs(sq, us_only=us_only, location=location, radius=radius, include_remote=include_remote),
+                    timeout_sec=16.0,
+                ))
+            if use_all or "linkedin" in active_sources_set:
+                tasks.append(_safe_named_fetch(
+                    "linkedin",
+                    fetch_linkedin_jobs(sq, us_only=us_only, location=location, radius=radius, include_remote=include_remote),
+                    timeout_sec=16.0,
+                ))
+
     batches = await asyncio.gather(*tasks, return_exceptions=True)
     combined: List[Dict[str, Any]] = []
     sources_breakdown: Dict[str, int] = {}
+    seen_batch_keys: set[str] = set()
     for res_tuple in batches:
         if isinstance(res_tuple, tuple) and len(res_tuple) == 2:
             src_name, items = res_tuple
-            filtered_items = [
-                it for it in items
-                if not is_paid_or_paywalled_job(it.get("url"), it.get("source"))
-            ]
-            sources_breakdown[src_name] = len(filtered_items)
+            filtered_items = []
+            for it in items:
+                if is_paid_or_paywalled_job(it.get("url"), it.get("source")):
+                    continue
+                b_key = f"{(it.get('title') or '').lower().strip()}|{(it.get('company') or '').lower().strip()}"
+                if b_key in seen_batch_keys:
+                    continue
+                seen_batch_keys.add(b_key)
+                filtered_items.append(it)
+            sources_breakdown[src_name] = sources_breakdown.get(src_name, 0) + len(filtered_items)
             combined.extend(filtered_items)
     return combined, sources_breakdown
 

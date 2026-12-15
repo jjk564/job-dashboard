@@ -150,10 +150,10 @@ def _is_senior_or_mid_title(title: str) -> bool:
             return True
     if _has_explicit_junior_title(t):
         return False
-    # Tier 2 / Level 2 support and technician roles are early-career (1-2 years) and should not be treated as high-level senior
+    # Tier 2 / Level 2 IT, operations, analyst, support, and technician roles are early-career (1-2 years)
     is_early_support_tier = bool(
-        re.search(r'\b(support|help\s*desk|technician|service\s*desk|desktop)\b', t) and
-        re.search(r'\b(?:tier|level)?\s*(?:ii|2)\b', t)
+        re.search(r'\b(support|help\s*desk|technician|service\s*desk|desktop|it|operations|analyst)\b', t) and
+        re.search(r'\b(?:tier|level)\s*(?:ii|2)\b', t)
     )
     if not is_early_support_tier:
         if re.search(r'\b(iii|iv|v|vi)\b', t):
@@ -308,9 +308,19 @@ def _term_matches(term: str, full_text: str, title: str = "", description: str =
         {"backend", "back-end", "api", "server", "django", "fastapi", "nodejs", "node.js"},
         {"fullstack", "full-stack", "full stack"},
         {"devops", "sre", "infrastructure", "cloud", "aws", "kubernetes", "docker", "platform"},
-        {"data", "machine learning", "ml", "ai", "data engineer", "data scientist", "analytics", "analyst", "etl"},
+        {
+            "data", "machine learning", "ml", "ai", "data engineer", "data scientist",
+            "data analyst", "business intelligence", "business intelligence analyst",
+            "bi analyst", "reporting analyst", "analytics analyst", "analytics", "analyst", "etl",
+        },
         {"remote", "wfh", "work from home", "anywhere", "telecommute"},
-        {"it support", "itsupport", "technical support", "tech support", "help desk", "helpdesk", "desktop support", "desktopsupport", "field technician", "it technician", "support specialist", "endpoint support", "service desk"},
+        {
+            "it support", "itsupport", "technical support", "tech support", "help desk", "helpdesk",
+            "desktop support", "desktopsupport", "field technician", "it technician", "support specialist",
+            "endpoint support", "service desk", "service desk analyst", "it analyst",
+            "operations analyst", "it operations", "it operations analyst", "systems analyst",
+            "tier ii it", "tier 2 it",
+        },
         {"sysadmin", "systems administrator", "system administrator", "systems admin", "system admin", "endpoint administrator", "it administrator", "windows administrator"},
         {"network", "network technician", "network administrator", "network specialist", "noc technician", "noc", "network engineer", "networking"},
         {"cybersecurity", "cyber security", "soc analyst", "soc", "security analyst", "information security", "infosec", "threat analyst"},

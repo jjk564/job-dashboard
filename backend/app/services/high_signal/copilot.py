@@ -277,27 +277,38 @@ async def run_quality_first_copilot(
         raw_jobs = list(candidate_jobs_override)
     else:
         keywords = cfg_dict.get("target_keywords") or ["Python", "Backend"]
-        query = (query_override or " ".join(keywords[:3])).strip()
+        base_query = (query_override or " ".join(keywords[:3])).strip()
+        scout_queries = (
+            [query_override.strip()]
+            if query_override and query_override.strip()
+            else [
+                base_query,
+                "data analyst",
+                "business intelligence analyst",
+                "tier 2 it operations analyst",
+            ]
+        )
         sources = cfg_dict.get("sources") or ["company_boards"]
         raw_jobs = []
         seen_raw = set()
         for src in sources:
-            try:
-                batch = await search_aggregated_jobs(
-                    query=query,
-                    source=src,
-                    us_only=True,
-                    location=cfg_dict.get("location") or None,
-                    include_remote=cfg_dict.get("include_remote", True),
-                    force_refresh=force_refresh,
-                )
-                for item in batch:
-                    k = f"{(item.get('title') or '').lower().strip()}|{(item.get('company') or '').lower().strip()}"
-                    if k not in seen_raw:
-                        seen_raw.add(k)
-                        raw_jobs.append(item)
-            except Exception as exc:
-                logger.warning("High-Signal scout error for source %s: %s", src, exc)
+            for q_str in scout_queries:
+                try:
+                    batch = await search_aggregated_jobs(
+                        query=q_str,
+                        source=src,
+                        us_only=True,
+                        location=cfg_dict.get("location") or None,
+                        include_remote=cfg_dict.get("include_remote", True),
+                        force_refresh=force_refresh,
+                    )
+                    for item in batch:
+                        k = f"{(item.get('title') or '').lower().strip()}|{(item.get('company') or '').lower().strip()}"
+                        if k not in seen_raw:
+                            seen_raw.add(k)
+                            raw_jobs.append(item)
+                except Exception as exc:
+                    logger.warning("High-Signal scout error for source %s (%s): %s", src, q_str, exc)
 
     enabled_tiers = set(cfg_dict.get("enabled_tiers") or ["tier_1_swe", "tier_2_hybrid"])
     max_age = cfg_dict.get("max_posting_age_days", 7)

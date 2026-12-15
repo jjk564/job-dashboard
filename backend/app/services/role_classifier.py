@@ -22,7 +22,11 @@ ALL_LEVELS = IC_LEVELS + MANAGER_LEVELS
 
 ENG_TITLE_RE = re.compile(
     r"\b(?:engineer(?:ing)?|developer|swe|sde|sre|devops|architect|scientist|"
-    r"researcher|programmer|technician|sysadmin|administrator|cybersecurity|security|network)\b",
+    r"researcher|programmer|technician|sysadmin|administrator|cybersecurity|security|network|"
+    r"data\s+analyst|business\s+intelligence(?:\s+analyst)?|bi\s+analyst|analytics\s+analyst|"
+    r"reporting\s+analyst|it(?:\s+operations|\s+support)?\s+analyst|operations\s+analyst|"
+    r"systems?\s+analyst|technical\s+analyst|soc\s+analyst|noc\s+analyst|"
+    r"service\s*desk(?:\s+analyst)?|help\s*desk)\b",
     re.IGNORECASE,
 )
 
@@ -34,7 +38,7 @@ ADJACENT_TITLE_RE = re.compile(
         r"\b(?:marketing|sales|account\s+(?:executive|manager)|partnerships?|business\s+development)\b",
         r"\b(?:recruiter|talent|people\s+ops|human\s+resources|counsel|legal|"
         r"accountant|controller|customer\s+(?:success|support)|community)\b",
-        r"\b(?:business|financial|data)\s+analyst\b",
+        r"\b(?:financial|marketing|credit|compensation)\s+analyst\b",
     ]),
     re.IGNORECASE,
 )
@@ -79,6 +83,14 @@ IC_LEVEL_RULES = [
         "junior",
     ),
     (re.compile(r"\bassociate\b", re.IGNORECASE), "junior"),
+    (
+        re.compile(
+            r"\b(?:tier|level)\s*(?:ii|2)\b.*\b(?:it|support|operations|service\s*desk|help\s*desk|desktop|technician|analyst)\b"
+            r"|\b(?:it|support|operations|service\s*desk|help\s*desk|desktop|technician)\b.*\b(?:tier|level)\s*(?:ii|2)\b",
+            re.IGNORECASE,
+        ),
+        "junior",
+    ),
     (re.compile(r"\b(?:ii|iii)\b", re.IGNORECASE), "mid"),
     (re.compile(r"\bi\b$", re.IGNORECASE), "junior"),
 ]

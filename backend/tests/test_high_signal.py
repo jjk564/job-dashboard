@@ -311,3 +311,33 @@ def test_ziprecruiter_open_ended_essay_not_hijacked_by_ged():
     )
     assert ged_res["answer"] == "Yes"
 
+
+def test_analyst_and_tier_ii_it_ops_roles_included_across_scrapers():
+    from app.services.role_classifier import classify_role
+    from app.services.high_signal import classify_target_tier
+    from app.services.job_fetcher.filters import matches_query, _is_senior_or_mid_title
+    from app.services.autopilot import _NON_SOFTWARE_TITLE_RE, _TECH_TITLE_WORD_RE
+
+    target_titles = [
+        ("Data Analyst", "tier_1_swe"),
+        ("Business Intelligence (BI) Analyst", "tier_1_swe"),
+        ("Tier II IT / Operations Analyst", "tier_2_hybrid"),
+    ]
+    for title, expected_hs_tier in target_titles:
+        cls = classify_role(title, "SQL, Python, dashboards, troubleshooting, and reporting.")
+        assert cls["discipline"] == "eng", f"{title} should be classified as 'eng', got {cls}"
+        assert not _NON_SOFTWARE_TITLE_RE.search(title), f"{title} must not be excluded by _NON_SOFTWARE_TITLE_RE"
+        assert _TECH_TITLE_WORD_RE.search(title), f"{title} must match _TECH_TITLE_WORD_RE"
+        assert classify_target_tier(title) == expected_hs_tier
+
+    # Tier II IT / Operations Analyst is early-career (not treated as senior/mid)
+    t2_cls = classify_role("Tier II IT / Operations Analyst")
+    assert t2_cls["level"] == "junior"
+    assert _is_senior_or_mid_title("Tier II IT / Operations Analyst") is False
+
+    # Scraper query filters match all three
+    assert matches_query("data analyst", "Junior Data Analyst", "Acme", [], "SQL and Python reporting")
+    assert matches_query("business intelligence analyst", "Business Intelligence (BI) Analyst", "Acme", [], "Power BI and SQL")
+    assert matches_query("tier 2 it operations analyst", "Tier II IT / Operations Analyst", "Acme", [], "ServiceNow and operations")
+
+
