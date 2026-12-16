@@ -377,6 +377,7 @@ def _analyze_question_entities(q_low: str, ev: Dict[str, Any]) -> Dict[str, Any]
         "asks_which_platform": any(k in q_low for k in ("which platform", "what platform", "android and/or ios", "ios and/or android", "android or ios", "ios or android")),
         "asks_what_built": any(k in q_low for k in ("what did you build", "what have you built", "have you built", "describe a project", "tell us about your experience building", "project or system")),
         "asks_motivation": any(k in q_low for k in ("why do you want", "why are you interested", "what excites you", "why this role", "what draws you", "passionate about", "passion for")),
+        "asks_what_failed": any(k in q_low for k in ("didn't work", "did not work", "didn’t work", "went wrong", "what you changed", "mistake", "unexpected")),
     }
 
 
@@ -387,50 +388,69 @@ def _score_evidence_items(
     job_tokens: Set[str],
     entity_info: Dict[str, Any],
     exclude_names: Optional[Set[str]] = None,
-) -> List[Tuple[int, Dict[str, Any]]]:
-    """Ranks projects or roles by entity match, domain synonyms, token overlap, and batch diversity."""
-    scored: List[Tuple[int, Dict[str, Any]]] = []
+) -> List[Tuple[int, int, Dict[str, Any]]]:
+    """
+    Ranks projects or roles by question-specific relevance (`q_score`) plus a bounded
+    job-description tie-breaker (`total_score`), returning `(total_score, q_score, item)`.
+    Keeping `q_score` separate prevents job-description overlap from hijacking non-technical
+    or behavioral prompts.
+    """
+    scored: List[Tuple[int, int, Dict[str, Any]]] = []
     excl = {n.lower() for n in (exclude_names or set())}
     present_terms = entity_info.get("present_terms") or []
 
     for item in items:
         stext = item.get("search_text") or ""
         itoks = _tokenize_meaningful(stext)
-        score = len(itoks & q_tokens) * 3 + len(itoks & job_tokens)
+        q_score = len(itoks & q_tokens) * 3
 
         # Direct match on entities explicitly asked about in the question
         for term in present_terms:
             if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", stext):
-                score += 6
+                q_score += 6
 
         # Domain synonym boosts
         for q_kws, item_kws, boost in _DOMAIN_BOOSTS:
             if any(re.search(r"(?<![a-z0-9])" + re.escape(qk) + r"(?![a-z0-9])", q_low) for qk in q_kws):
                 if any(ik in stext for ik in item_kws):
-                    score += boost
+                    q_score += boost
+
+        total_score = q_score + min(4, len(itoks & job_tokens))
 
         # Batch diversity: gently deprioritize already-cited projects when other relevant ones exist
         sname = (item.get("short_name") or "").lower()
         if sname and sname in excl:
-            score -= 8
+            total_score -= 8
 
-        scored.append((score, item))
+        scored.append((total_score, q_score, item))
 
-    scored.sort(key=lambda x: x[0], reverse=True)
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return scored
 
 
+_SUBJECT_STARTERS = (
+    "i ", "i'm ", "i’ve ", "i've ", "my ", "we ", "our ", "this ", "the ", "a ", "an ",
+    "in ", "at ", "across ", "while ", "through ", "by ", "during ",
+)
+
+_ACTION_VERB_RE = re.compile(
+    r"^(?:[a-z]{3,}ed|built|led|wrote|ran|drove|set|held|made|took|grew|cut|oversaw)\b",
+    re.IGNORECASE,
+)
+
+
 def _format_bullet_prose(bullet: str) -> str:
-    """Converts a resume bullet into clean first-person prose."""
-    b = (bullet or "").strip().rstrip(".")
+    """Converts a resume bullet into clean, grammatical first-person prose."""
+    b = (bullet or "").strip().lstrip("-•* ").strip().rstrip(".")
     if not b:
         return ""
-    # If bullet starts with a past-tense or action verb, prefix "I "
-    if not re.match(r"^(?:i|my|we|this|the|built|designed|engineered|architected|developed|created|implemented|automated|parsed|enriched|managed|diagnosed|resolved|supported)\b", b.lower()):
+    low = b.lower()
+    if low.startswith(_SUBJECT_STARTERS):
         return b + "."
-    if b.lower().startswith(("i ", "my ", "we ", "this ", "the ")):
-        return b + "."
-    return f"I {b[0].lower() + b[1:]}."
+    first_word = b.split(" ", 1)[0]
+    if _ACTION_VERB_RE.match(first_word):
+        return f"I {b[0].lower() + b[1:]}."
+    return b + "."
 
 
 def _compose_project_answer(
@@ -445,6 +465,7 @@ def _compose_project_answer(
     present = entity_info.get("present") or []
     missing = entity_info.get("missing") or []
     asks_platform = entity_info.get("asks_which_platform", False)
+    asks_what_failed = entity_info.get("asks_what_failed", False)
 
     pname = top_proj.get("short_name") or "my project"
     tech_tags = top_proj.get("tech_tags") or []
@@ -479,7 +500,8 @@ def _compose_project_answer(
             sentences.append(f"Specifically, in {pname}, I {lead_verb}.")
 
         # Add 1-2 additional distinct bullets for concrete depth
-        for extra_b in bullets[1:3]:
+        max_extra = 2 if asks_what_failed else 3
+        for extra_b in bullets[1:max_extra]:
             prose = _format_bullet_prose(extra_b)
             if prose and prose not in sentences:
                 sentences.append(prose)
@@ -489,11 +511,17 @@ def _compose_project_answer(
         else:
             sentences.append(f"I built {pname} as an end-to-end engineering project.")
 
-    # 3. Optional second project if only 1 bullet existed on the first
-    if len(bullets) <= 1 and second_proj and second_proj.get("first_sentence"):
+    # 3. Optional second project if only 1 bullet existed on the first (and not asking for a post-mortem reflection)
+    if len(bullets) <= 1 and not asks_what_failed and second_proj and second_proj.get("first_sentence"):
         p2_name = second_proj.get("short_name") or "another project"
         p2_b = second_proj["first_sentence"].strip().rstrip(".")
         sentences.append(f"I also built {p2_name}, where I {p2_b[0].lower() + p2_b[1:]}.")
+
+    # 3b. If the prompt explicitly asks what didn't work / what changed, address that sub-question directly
+    if asks_what_failed:
+        sentences.append(
+            "Early on, naive heuristics and brittle selectors broke silently on edge-case inputs, so I replaced them with explicit schema validation, deterministic verification checks, and an automated regression test suite to catch failures immediately."
+        )
 
     # 4. Crisp role tie-in
     if include_closing and company and company.lower() not in ("your team", "this company"):
@@ -695,20 +723,38 @@ def generate_tailored_answer_for_question(
             return {"question": q_raw, "answer": "0", "category": "experience", "confidence": "ai_draft", "source": "resume_synthesizer"}
         return {"question": q_raw, "answer": "", "category": "custom", "confidence": "manual_needed", "source": "skipped_number"}
 
-    # 5. Open-ended textarea OR custom text screening question -> Entity-Aware Resume Retrieval & Composition!
+    # 5. Open-ended textarea OR custom text screening question -> Intent & Entity-Aware Synthesis!
     job_tokens = _tokenize_meaningful(f"{job_title} {job_desc}")
     scored_projects = _score_evidence_items(ev["projects"], q_low, q_tokens, job_tokens, entity_info, exclude_projects)
     scored_roles = _score_evidence_items(ev["roles"], q_low, q_tokens, job_tokens, entity_info)
 
-    top_proj_score, top_proj = scored_projects[0] if scored_projects else (0, None)
-    second_proj = scored_projects[1][1] if len(scored_projects) > 1 else None
-    top_role_score, top_role = scored_roles[0] if scored_roles else (0, None)
+    top_proj_score, top_proj_q_score, top_proj = scored_projects[0] if scored_projects else (0, 0, None)
+    second_proj = scored_projects[1][2] if len(scored_projects) > 1 else None
+    top_role_score, top_role_q_score, top_role = scored_roles[0] if scored_roles else (0, 0, None)
 
     matched_project_name = top_proj["short_name"] if top_proj else ""
     is_short_input = (
         (ftype != "textarea")
         and len(q_raw) < 70
         and not any(w in q_low for w in ("describe", "explain", "tell us", "why", "how have", "what excites", "what interests", "share", "which platform"))
+    )
+
+    asks_non_work = any(
+        k in q_low
+        for k in (
+            "non-work", "non work", "outside of work", "unrelated to work",
+            "not work-related", "not related to work", "outside your job",
+            "for fun", "free time", "hobbies", "hobby", "personal interest",
+        )
+    )
+    asks_self_taught = any(
+        k in q_low
+        for k in (
+            "taught yourself", "teach yourself", "self-taught", "learned on your own",
+            "learn on your own", "figuring it out", "figure it out", "how did you learn",
+            "how do you learn", "learn a new skill", "learn a new topic", "learn a new technology",
+            "recently learned", "picked up quickly",
+        )
     )
 
     # 5a. Behavioral / AI-Product Case-Study Scenarios
@@ -750,43 +796,32 @@ def generate_tailored_answer_for_question(
         )
         matched_project_name = ""
 
-    # 5b. Strong Entity / Platform / Project-Specific Match (e.g., Android/iOS -> SnoozeShield, Security -> Threat Log Analyzer, Quant -> Trading Bot, Chrome Ext -> JobPulse)
-    elif (entity_info["present"] or entity_info["asks_which_platform"] or top_proj_score >= 8) and top_proj and not entity_info["asks_motivation"]:
-        # If the question specifically asks about IT/CRM/hardware work where a professional role outscores projects
-        if top_role and top_role_score > top_proj_score + 4 and not entity_info["asks_which_platform"]:
-            r_bullets = top_role.get("bullets") or []
-            r_title = top_role.get("short_name") or "my current role"
-            prose = " ".join(_format_bullet_prose(b) for b in r_bullets[:2])
-            ans = f"In my work at {r_title}, {prose[0].lower() + prose[1:] if prose else 'I handled hands-on diagnostics and workflow automation'} This directly prepares me to contribute to the {job_title} role at {company}."
-            matched_project_name = r_title
-        else:
-            ans = _compose_project_answer(
-                top_proj=top_proj,
-                entity_info=entity_info,
-                company=company,
-                job_title=job_title,
-                second_proj=second_proj,
+    # 5b. Non-Work / Personal Topic & Self-Learning Process (MUST never dump work experience bullets!)
+    elif asks_non_work:
+        if asks_self_taught or any(k in q_low for k in ("complex", "topic", "process", "explain", "learned", "learn", "skill")):
+            ans = (
+                "Outside of work, I recently taught myself quaternion mathematics and 3D rigid-body collision physics while tinkering with hobby game development. "
+                "Standard Euler angles kept causing gimbal lock where 3D rotations behaved unpredictably, so I broke the topic down from first principles: "
+                "I started by building visual intuition with 2D complex-number rotations before stepping up to 4D quaternions, worked through linear algebra derivations with pen-and-paper test cases, "
+                "and built a tiny interactive sandbox to watch single-axis rotations succeed or fail in real time. "
+                "Whenever my mental model broke, I isolated one variable at a time—checking unit-norm drift and boundary angles—until I could accurately predict the outcome before running a test."
             )
+        else:
+            ans = (
+                "Outside of work, I enjoy tinkering with hobby game-development mechanics, strategy and probability puzzles, and hands-on PC/electronics builds. "
+                "I like taking apart complex systems—whether tuning a home hardware setup or modeling expected-value trade-offs in strategy games—to see how small parameter changes ripple through the whole system."
+            )
+        matched_project_name = ""
 
-    # 5c. Question asks ONLY about technologies/platforms NOT in the candidate's resume -> honest pivot!
-    elif entity_info["missing"] and not entity_info["present"] and not entity_info["asks_motivation"]:
-        miss_str = " and ".join(entity_info["missing"][:3])
-        if top_proj:
-            pname = top_proj["short_name"]
-            stack = ", ".join((top_proj.get("tech_tags") or [])[:4])
-            first_b = (top_proj.get("first_sentence") or "").rstrip(".")
-            ans = (
-                f"I haven't worked with {miss_str} in production yet, so I want to be upfront about that. "
-                f"My closest transferable experience is building {pname}"
-                + (f" ({stack})" if stack else "")
-                + (f", where I {first_b[0].lower() + first_b[1:]}. " if first_b else ". ")
-                + f"I ramp up quickly on new stacks by building end-to-end projects with automated tests, and I'd be excited to bring that same rigor to {miss_str} on {company}'s {job_title} team."
-            )
-        else:
-            ans = (
-                f"I haven't worked directly with {miss_str} in production yet, though I have strong full-stack foundations in Python, TypeScript, React, and SQL "
-                f"and ramp up quickly on new ecosystems through hands-on, test-driven projects."
-            )
+    # 5c. Self-Taught Skill / Learning Process (when no specific tech stack was explicitly requested)
+    elif asks_self_taught and not entity_info["present"] and not entity_info["missing"]:
+        ans = (
+            "When I teach myself an unfamiliar topic, I start with primary documentation to map the underlying mental model, then build a minimal sandbox that forces me to confront real edge cases early. "
+            "For example, when I taught myself Chrome Manifest V3 extension architecture and Shadow DOM event propagation on my own, surface-level tutorials didn't cover nested web components—so I created small local HTML test pages, "
+            "isolated one failure mode at a time with automated Playwright checks, and verified how different frameworks reconciled input state under the hood. "
+            "Turning abstract documentation into tight, observable test loops is my go-to process for figuring out complex new subjects quickly."
+        )
+        matched_project_name = ""
 
     # 5d. Motivation / "Why this role / Why this company?"
     elif entity_info["asks_motivation"]:
@@ -807,8 +842,122 @@ def generate_tailored_answer_for_question(
                 f"I enjoy owning systems end-to-end—from clean backend APIs and data models to intuitive interfaces and automated testing—and I'd love to bring that energy to {company}."
             )
 
-    # 5e. Collaboration / Stakeholder / Customer / Teamwork / Communication prompts
-    elif any(k in q_low for k in ("collaborat", "cross-functional", "stakeholder", "teamwork", "conflict", "communicate", "communication", "customer", "client", "mentor", "feedback")):
+    # 5e. Strong Question-Specific Technical Entity / Platform / Project Match
+    elif (
+        entity_info["present"]
+        or entity_info["asks_which_platform"]
+        or entity_info["asks_what_built"]
+        or top_proj_q_score >= 6
+        or top_role_q_score >= 8
+    ) and (top_proj or top_role):
+        # Only cite a professional IT/operations role when the QUESTION ITSELF strongly targets IT/CRM/hardware work
+        if top_role and top_role_q_score >= 8 and top_role_q_score > top_proj_q_score + 3 and not entity_info["asks_which_platform"]:
+            r_bullets = top_role.get("bullets") or []
+            r_title = top_role.get("short_name") or "my current role"
+            first_p = _format_bullet_prose(r_bullets[0]) if r_bullets else "I handled hands-on diagnostics and workflow automation."
+            second_p = _format_bullet_prose(r_bullets[1]) if len(r_bullets) > 1 else ""
+            lead = f"In my role at {r_title}, I {first_p[2:]}" if first_p.startswith("I ") else f"In my role at {r_title}, {first_p}"
+            ans = " ".join(
+                p for p in [lead, second_p, f"That hands-on operational experience prepares me well for the {job_title} role at {company}."] if p
+            )
+            matched_project_name = r_title
+        elif top_proj:
+            ans = _compose_project_answer(
+                top_proj=top_proj,
+                entity_info=entity_info,
+                company=company,
+                job_title=job_title,
+                second_proj=second_proj,
+            )
+        else:
+            ans = ""
+
+    # 5f. Question asks ONLY about technologies/platforms NOT in the candidate's resume -> honest pivot!
+    elif entity_info["missing"] and not entity_info["present"]:
+        miss_str = " and ".join(entity_info["missing"][:3])
+        if top_proj:
+            pname = top_proj["short_name"]
+            stack = ", ".join((top_proj.get("tech_tags") or [])[:4])
+            first_b = (top_proj.get("first_sentence") or "").rstrip(".")
+            ans = (
+                f"I haven't worked with {miss_str} in production yet, so I want to be upfront about that. "
+                f"My closest transferable experience is building {pname}"
+                + (f" ({stack})" if stack else "")
+                + (f", where I {first_b[0].lower() + first_b[1:]}. " if first_b else ". ")
+                + f"I ramp up quickly on new stacks by building end-to-end projects with automated tests, and I'd be excited to bring that same rigor to {miss_str} on {company}'s {job_title} team."
+            )
+        else:
+            ans = (
+                f"I haven't worked directly with {miss_str} in production yet, though I have strong full-stack foundations in Python, TypeScript, React, and SQL "
+                f"and ramp up quickly on new ecosystems through hands-on, test-driven projects."
+            )
+
+    # 5g. Data Analysis / Messy Datasets / Analytical Problem-Solving
+    elif any(
+        k in q_low
+        for k in (
+            "messy data", "analyze data", "data analysis", "dataset", "data-driven",
+            "data to make", "data to solve", "anomaly", "anomalies", "actionable insight",
+            "insights from data", "analytical problem", "analytical approach",
+        )
+    ):
+        ans = (
+            "When working with an unfamiliar or messy dataset, I start by profiling schema completeness, distributions, and outliers before jumping into summary metrics. "
+            "For example, while analyzing 86,000+ raw authentication log lines and noisy multi-source market and job feeds in Python, SQL, and Pandas, "
+            "I first isolated malformed timestamps, duplicate records, and anomalous spikes—spot-checking raw sample rows so collection artifacts wouldn't skew conclusions. "
+            "From there, I structured clean SQLite tables and surfaced the highest-signal patterns visually so decisions could be backed by trustworthy numbers."
+        )
+        matched_project_name = "Automated Threat Intelligence Log Analyzer"
+
+    # 5h. Behavioral Mistake / Failure / Setback / Lesson Learned
+    elif any(
+        k in q_low
+        for k in (
+            "mistake", "time you failed", "failure", "went wrong", "didn't work",
+            "did not work", "didn’t work", "setback", "lesson learned", "tough lesson",
+        )
+    ):
+        ans = (
+            "On an early version of my multi-source data pipeline, I relied on brittle page-layout assumptions without strict schema assertions, which caused silent partial records when an upstream layout changed. "
+            "Once I caught the discrepancy during a spot check, I owned the fix end-to-end: I added explicit Pydantic/SQLite validation gates that quarantined malformed rows loudly instead of writing bad data, "
+            "and built deterministic fixture tests covering real upstream edge cases. "
+            "It taught me that silent data corruption is far costlier than a loud failure, so I now design validation and observability in from day one."
+        )
+        matched_project_name = ""
+
+    # 5i. Prioritization / Competing Deadlines / Ambiguity
+    elif any(
+        k in q_low
+        for k in (
+            "prioritize", "competing priorities", "multiple deadlines", "tight deadline",
+            "ambiguous", "ambiguity", "unclear requirements", "shifting priorities",
+        )
+    ):
+        ans = (
+            "When juggling competing priorities or ambiguous requirements, I triage work by user/SLA impact, urgency, and dependency risk first. "
+            "At Hyperice, managing RMA diagnostics and Dynamics 365 ticket queues under strict SLAs taught me to surface blockers early, "
+            "time-box investigation of unknowns into quick validation checks, and align with stakeholders on what 'good enough to unblock' looks like before over-optimizing. "
+            "Keeping work visible in small, verifiable milestones lets me adapt smoothly when priorities shift without dropping commitments."
+        )
+        matched_project_name = ""
+
+    # 5j. Weakness / Area for Improvement / Constructive Feedback (kept distinct from Strengths!)
+    elif any(
+        k in q_low
+        for k in (
+            "weakness", "area for improvement", "areas for improvement",
+            "working to improve", "constructive feedback", "critical feedback",
+        )
+    ):
+        ans = (
+            "Earlier on, I sometimes spent too long polishing edge-case architecture before putting a working v1 in front of users or teammates. "
+            "To improve on that, I started time-boxing initial builds around the core happy path and must-have data invariants first, shipping a clean vertical slice early, "
+            "and letting real feedback guide where deeper optimization actually pays off."
+        )
+        matched_project_name = ""
+
+    # 5k. Collaboration / Stakeholder / Customer / Teamwork / Conflict / Communication prompts
+    elif any(k in q_low for k in ("collaborat", "cross-functional", "stakeholder", "teamwork", "conflict", "disagree", "communicate", "communication", "customer", "client", "mentor", "feedback")):
         ans = (
             "In my roles at Hyperice and Best Buy Geek Squad, I regularly bridged technical root-cause diagnostics with clear, empathetic communication for non-technical users and cross-functional teammates. "
             "At Hyperice, I partner across service and operations workflows using Dynamics 365 CRM, SharePoint, and Power Automate to improve ticket routing and SLA tracking, "
@@ -816,16 +965,16 @@ def generate_tailored_answer_for_question(
         )
         matched_project_name = "Hyperice"
 
-    # 5f. Strengths / Weaknesses / Goals / Career / Growth / Ownership prompts
-    elif any(k in q_low for k in ("strength", "weakness", "career goal", "5 years", "five years", "next step", "looking for in your next", "what are you looking for", "why should we hire", "unique", "stand out", "value")):
+    # 5l. Strengths / Career Goals / 5 Years / Ownership / Why Hire You prompts
+    elif any(k in q_low for k in ("strength", "career goal", "5 years", "five years", "next step", "looking for in your next", "what are you looking for", "why should we hire", "unique", "stand out", "value")):
         ans = (
-            f"My core strength is combining full-stack Python/TypeScript product engineering with a diagnostic, root-cause mindset honed through real-world hardware and IT systems work. "
-            f"I take end-to-end ownership—from architecting FastAPI/SQLite backends and React interfaces to writing automated Playwright/Pytest suites—so features ship cleanly and stay maintainable. "
-            f"I'm excited to grow within {company}'s {job_title} team, contributing immediately to production software while deepening my impact on scalable architecture."
+            f"My core strength is combining full-stack Python, SQL, and TypeScript engineering with a diagnostic, root-cause mindset honed through real-world hardware and operations systems work. "
+            f"I take end-to-end ownership—from structuring clean data models and FastAPI backends to building intuitive interfaces and automated test suites—so solutions stay accurate and maintainable. "
+            f"I'm excited to grow within {company}'s {job_title} team, contributing reliable execution right away while deepening my domain impact over the long term."
         )
         matched_project_name = ""
 
-    # 5g. General open-ended / technical challenge / project prompt -> compose directly from top-ranked project
+    # 5m. General open-ended technical challenge / project prompt -> compose directly from top-ranked project
     else:
         if is_short_input:
             matched_list = ", ".join(matched_resume_skills[:4] or ev["skills"][:4]) or "Python, TypeScript, React, FastAPI, SQL"

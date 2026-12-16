@@ -458,4 +458,90 @@ def test_never_claims_bachelor_degree_in_answers_or_documents():
         assert "Mathematics degree" not in a
 
 
+def test_open_ended_reading_comprehension_and_bullet_prose_grammar():
+    """
+    Verifies non-work self-taught prompts, behavioral prompts, and messy-data prompts
+    are never hijacked by job-description overlap or ungrammatical resume bullets.
+    """
+    from app.services.question_answerer.tailored_qa import (
+        _format_bullet_prose,
+        generate_tailored_answer_for_question,
+    )
+
+    profile = {
+        "full_name": "Justin Kilpatrick",
+        "title": "Software Engineer",
+        "summary": "Full-stack software engineer specializing in Python, TypeScript, React, FastAPI, and SQL.",
+        "master_resume_text": (
+            "TECHNICAL PROJECTS\n"
+            "Nexus Master OS — Local-First Web OS (FastAPI, React, TypeScript, Tailwind CSS, Three.js, SQLite)\n"
+            "Architected a 3-tier local-first operating environment combining a FastAPI async kernel daemon and React desktop shell.\n\n"
+            "PROFESSIONAL EXPERIENCE\n"
+            "Hyperice | Watertown, MA\n"
+            "Product Service Technician | November 2025 – Present\n"
+            "Executed systematic hardware diagnostics and root-cause analysis on complex electromechanical devices, Normatec systems, and PCBs.\n"
+            "Administered Microsoft Dynamics 365 CRM workflows, optimizing ticket routing, RMA tracking, and SLA adherence.\n\n"
+            "EDUCATION\n"
+            "Middlesex Community College, Associate in Liberal Studies\n"
+            "University of Massachusetts Lowell, Undergraduate Coursework in Mathematics (Credits toward Bachelor's)\n"
+        ),
+    }
+    # Heavy keyword overlap in job description previously inflated top_role_score / top_proj_score >= 8 on every question
+    job = {
+        "title": "Data Analyst I",
+        "company": "Gupta Media",
+        "description": (
+            "Analyze complex data workflows, CRM ticket routing, SLA tracking, diagnostics, "
+            "root-cause analysis, SQLite, FastAPI, React, TypeScript, and Microsoft systems."
+        ),
+    }
+
+    # 1. Non-work self-taught complex topic & process prompt (exact Gupta Media screenshot regression)
+    non_work = generate_tailored_answer_for_question(
+        "Tell us about a complex, non-work-related topic you recently taught yourself. Briefly explain your process for figuring it out.*",
+        job_data=job,
+        profile_data=profile,
+        candidate_skills=["Python", "SQL"],
+        field_type="textarea",
+    )["answer"]
+    assert non_work.startswith("Outside of work, I recently taught myself")
+    assert "Hyperice" not in non_work
+    assert "Gupta Media" not in non_work
+    assert "first principles" in non_work
+    assert "sandbox" in non_work
+
+    # 2. Action-verb resume bullets always get first-person 'I ' subject
+    assert _format_bullet_prose("Executed systematic hardware diagnostics on PCBs.") == "I executed systematic hardware diagnostics on PCBs."
+    assert _format_bullet_prose("Administered Microsoft Dynamics 365 CRM workflows.") == "I administered Microsoft Dynamics 365 CRM workflows."
+
+    # 3. Weakness prompt never brags 'My core strength is...'
+    weak = generate_tailored_answer_for_question(
+        "What is an area for improvement or weakness you are actively working on?",
+        job_data=job,
+        profile_data=profile,
+        field_type="textarea",
+    )["answer"]
+    assert "my core strength" not in weak.lower()
+    assert "time-boxing" in weak.lower()
+
+    # 4. Collaboration & Messy-Data prompts reach their dedicated handlers instead of dumping Nexus/Hyperice bullets
+    collab = generate_tailored_answer_for_question(
+        "Tell us about how you collaborate with cross-functional stakeholders.",
+        job_data=job,
+        profile_data=profile,
+        field_type="textarea",
+    )["answer"]
+    assert "empathetic communication" in collab
+
+    messy = generate_tailored_answer_for_question(
+        "Describe how you approach messy data to uncover an actionable insight.",
+        job_data=job,
+        profile_data=profile,
+        field_type="textarea",
+    )["answer"]
+    assert "86,000+" in messy
+    assert "outliers" in messy
+
+
+
 
