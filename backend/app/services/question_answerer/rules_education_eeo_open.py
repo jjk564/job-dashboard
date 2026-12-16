@@ -30,7 +30,11 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
     edu_start_year = "2015" if is_secondary_school else "2016"
     edu_end_year = "2026" if is_secondary_school else "2018"
 
-    if re.search(r"\bhigh[\s-]school\b|\bged\b", q):
+    if (
+        re.search(r"\bhigh[\s-]school\b|\bged\b", q)
+        and not any(k in q for k in ("highest", "associate", "bachelor", "master", "phd", "doctorate", "education level"))
+        and not (options and any(any(d in (o or "").lower() for d in ("associate", "bachelor", "master")) for o in options))
+    ):
         opt = _match_option(options, ["yes", "completed", "graduated"])
         return {"question": q_raw, "answer": opt or "Yes", "category": "education", "confidence": "high"}
 
@@ -38,6 +42,8 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
         any(k in q for k in ("school", "university", "institution"))
         and not is_yes_no_options
         and "do you have" not in q
+        and not any(k in q for k in ("highest", "degree", "education level", "level of education"))
+        and not ("high school" in q and "name" not in q)
         and not any(d in q for d in ("start date", "end date", "start year", "end year", "start month", "end month", "graduation", "grad date"))
     ):
         if is_secondary_school:
@@ -148,10 +154,16 @@ def match_education_eeo_and_open(ctx: QuestionContext) -> Dict[str, Any]:
             "confidence": "high",
         }
     if any(k in q for k in ("highest level of education", "highest degree", "degree", "education level", "bachelor", "college")):
-        if is_yes_no_options or q.startswith(("do you have", "have you completed", "have you earned", "have you obtained")):
+        asks_yes_no_degree = is_yes_no_options or q.startswith((
+            "do you have", "do you hold", "do you possess",
+            "have you completed", "have you earned", "have you obtained", "have you received",
+            "did you complete", "did you earn", "did you obtain", "did you receive", "did you graduate",
+            "are you a graduate",
+        ))
+        if asks_yes_no_degree:
             # Candidate's highest achieved degree is an Associates degree (not a completed Bachelor's / Master's / PhD)
             asks_bachelor_or_higher = any(k in q for k in ("bachelor", "b.s.", "b.a.", "4-year", "four-year", "master", "phd", "doctorate"))
-            if asks_bachelor_or_higher and not any(k in q for k in ("associate", "high school", "equivalent", "or equivalent", "in progress", "pursuing")):
+            if asks_bachelor_or_higher and not any(k in q for k in ("associate", "high school", "equivalent", "or equivalent", "in progress", "pursuing", "credits", "coursework")):
                 opt = _match_option(options, ["no"])
                 return {"question": q_raw, "answer": opt or "No", "category": "education", "confidence": "high"}
             opt = _match_option(options, ["yes"])

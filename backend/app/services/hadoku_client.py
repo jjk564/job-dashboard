@@ -28,6 +28,122 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEVVAULT_LOCAL_PATH = REPO_ROOT / ".devvault.local.json"
 
 
+def sanitize_false_bachelor_claims(text: str) -> str:
+    """
+    Guarantees generated resumes, cover letters, and screening answers NEVER claim or imply
+    the candidate holds a completed Bachelor's degree (BA/BS/Mathematics degree).
+    Preserves truthful statements such as 'credits toward a Bachelor's in Mathematics'
+    or 'I do not hold a Bachelor's degree'.
+    """
+    if not text or not isinstance(text, str):
+        return text
+
+    out = text
+    # 1. Explicit UMass Lowell resume education lines
+    out = re.sub(
+        r"(\*\*University of Massachusetts(?:\s*[-–—,]?\s*Lowell)?\*\*\s*[—–-]\s*)(?:B\.?A\.?|B\.?S\.?|Bachelor(?:'s)?(?:\s+of\s+(?:Arts|Science))?(?:\s+degree)?)\s+in\s+Mathematics\b",
+        r"\1Undergraduate Coursework in Mathematics (Credits toward Bachelor's)",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(University of Massachusetts(?:\s*[-–—,]?\s*Lowell)?\s*,\s*)(?:B\.?A\.?|B\.?S\.?|Bachelor(?:'s)?(?:\s+of\s+(?:Arts|Science))?(?:\s+degree)?)\s+in\s+Mathematics\b",
+        r"\1Undergraduate Coursework in Mathematics (Credits toward Bachelor's)",
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # 2. Specific prose phrases from legacy templates / cached answers
+    out = re.sub(
+        r"\bmy\s+Mathematics\s+degree\s+from\s+(?:UMass\s+Lowell|University\s+of\s+Massachusetts\s+Lowell)\b",
+        "my Associate's degree alongside undergraduate Mathematics coursework at UMass Lowell",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\bmy\s+Mathematics\s+degree\b",
+        "my undergraduate Mathematics coursework",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\ba\s+Mathematics\s+degree\b",
+        "undergraduate coursework in Mathematics",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"paired\s+with\s+a\s+B\.?A\.?\s+in\s+Mathematics",
+        "paired with an Associate's degree and undergraduate coursework in Mathematics",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"and\s+a\s+(?:B\.?A\.?|B\.?S\.?)\s+in\s+Mathematics",
+        "and undergraduate coursework in Mathematics",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"with\s+a\s+(?:B\.?A\.?|B\.?S\.?)\s+in\s+Mathematics",
+        "with an analytical Mathematics background",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"in\s+a\s+(?:B\.?A\.?|B\.?S\.?)\s+in\s+Mathematics",
+        "in undergraduate Mathematics coursework",
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # 3. Remaining BA / B.A. / BS / B.S. / Bachelor of Arts|Science in Mathematics
+    out = re.sub(
+        r"\b(?:a\s+|my\s+)?(?:B\.?A\.?|B\.?S\.?|Bachelor\s+of\s+(?:Arts|Science))\s+in\s+Mathematics\b",
+        "undergraduate coursework in Mathematics",
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # 4. 'Bachelor's [degree] in Mathematics' ONLY when NOT preceded by 'toward(s) [a]' or negation
+    def _replace_bachelor_in_math(match: re.Match) -> str:
+        prefix = out[max(0, match.start() - 32):match.start()].lower()
+        if re.search(r"\b(?:toward|towards|pursuing|not\s+have|not\s+hold|don't\s+have|don't\s+hold|do\s+not\s+have|do\s+not\s+hold|without|no)\s*$", prefix):
+            return match.group(0)
+        return "undergraduate coursework toward a Bachelor's in Mathematics"
+
+    out = re.sub(
+        r"\b(?:a\s+|my\s+)?Bachelor'?s?(?:\s+degree)?\s+in\s+Mathematics\b",
+        _replace_bachelor_in_math,
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # 5. Direct possessive/verb claims ('my Bachelor's degree', 'I hold/earned/have a Bachelor's degree') when not negated
+    out = re.sub(
+        r"\bmy\s+Bachelor'?s?(?:\s+degree)?\b",
+        "my Associate's degree",
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    def _replace_verb_bachelor(match: re.Match) -> str:
+        prefix = out[max(0, match.start() - 20):match.start()].lower()
+        if re.search(r"\b(?:not|don't|do\s+not|never|didn't|did\s+not)\s+$", prefix):
+            return match.group(0)
+        verb = match.group(1)
+        return f"{verb} an Associate's degree"
+
+    out = re.sub(
+        r"\b(hold|holds|holding|earned|completed|possess|received|have)\s+a\s+Bachelor'?s?(?:\s+degree)?\b",
+        _replace_verb_bachelor,
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    return out
+
+
 def get_hadoku_user_key(explicit_key: Optional[str] = None) -> Optional[str]:
     """
     Resolves the Hadoku service/friend credential in priority order:
@@ -163,7 +279,10 @@ async def generate_hadoku_tailored_resume(
             json=payload,
         )
         if res.status_code == 200:
-            return res.json()
+            data = res.json()
+            if isinstance(data, dict) and isinstance(data.get("resume_markdown"), str):
+                data["resume_markdown"] = sanitize_false_bachelor_claims(data["resume_markdown"])
+            return data
         logger.warning(f"hadoku-resume /tailored-resume returned {res.status_code}: {res.text[:250]}")
         return None
 
@@ -198,7 +317,10 @@ async def generate_hadoku_cover_letter(
             json=payload,
         )
         if res.status_code == 200:
-            return res.json()
+            data = res.json()
+            if isinstance(data, dict) and isinstance(data.get("cover_letter_markdown"), str):
+                data["cover_letter_markdown"] = sanitize_false_bachelor_claims(data["cover_letter_markdown"])
+            return data
         logger.warning(f"hadoku-resume /cover-letter returned {res.status_code}: {res.text[:250]}")
         return None
 
@@ -229,7 +351,7 @@ async def generate_hadoku_application_extras(
         "job_title": job_title,
         "company": company,
         "description": description or f"{job_title} at {company}",
-        "resume_markdown": resume_markdown,
+        "resume_markdown": sanitize_false_bachelor_claims(resume_markdown),
     }
     if job_location:
         payload["job_location"] = job_location
@@ -243,7 +365,21 @@ async def generate_hadoku_application_extras(
             json=payload,
         )
         if res.status_code == 200:
-            return res.json()
+            data = res.json()
+            if isinstance(data, dict):
+                for str_key in ("cover_letter_markdown", "intro_email", "why_hook", "linkedin_note"):
+                    if isinstance(data.get(str_key), str):
+                        data[str_key] = sanitize_false_bachelor_claims(data[str_key])
+                if isinstance(data.get("talking_points"), list):
+                    data["talking_points"] = [
+                        sanitize_false_bachelor_claims(tp) if isinstance(tp, str) else tp
+                        for tp in data["talking_points"]
+                    ]
+                if isinstance(data.get("screening_answers"), list):
+                    for item in data["screening_answers"]:
+                        if isinstance(item, dict) and isinstance(item.get("a"), str):
+                            item["a"] = sanitize_false_bachelor_claims(item["a"])
+            return data
         logger.warning(f"hadoku-resume /application-extras returned {res.status_code}: {res.text[:250]}")
         return None
 
@@ -695,20 +831,20 @@ def chunk_resume_into_blocks(
             if any(k in h_low for k in ("educat", "universit", "degree", "b.s", "m.s", "bachelor", "master")):
                 edu_lines = []
                 for ln in body.splitlines():
-                    ln_s = ln.strip().lstrip("-•* ").strip()
+                    ln_s = sanitize_false_bachelor_claims(ln.strip().lstrip("-•* ").strip())
                     if not ln_s:
                         continue
                     if "," in ln_s and not ln_s.startswith("**"):
                         inst, deg = ln_s.split(",", 1)
-                        edu_lines.append(f"- **{inst.strip()}** — {deg.strip()}")
+                        edu_lines.append(sanitize_false_bachelor_claims(f"- **{inst.strip()}** — {deg.strip()}"))
                     else:
-                        edu_lines.append(f"- {ln_s}")
+                        edu_lines.append(sanitize_false_bachelor_claims(f"- {ln_s}"))
                 blocks.append({
                     "id": f"education-main-{idx}",
                     "type": "education",
                     "tags": ["always", "section:education"],
                     "title": "Education",
-                    "content": "\n".join(edu_lines) if edu_lines else body,
+                    "content": "\n".join(edu_lines) if edu_lines else sanitize_false_bachelor_claims(body),
                     "priority": 65,
                 })
                 idx += 1
@@ -853,20 +989,20 @@ def _tailor_summary_for_job(
 
     if focus == "security":
         return (
-            "Security-focused Software Engineer and IT professional holding a Google Cybersecurity Professional Certificate "
-            "and a B.A. in Mathematics. Experienced in Python security automation, threat-log parsing, network/VPN diagnostics, "
+            "Security-focused Software Engineer and IT professional holding an Associate's degree and a Google Cybersecurity Professional Certificate, "
+            "with undergraduate coursework in Mathematics. Experienced in Python security automation, threat-log parsing, network/VPN diagnostics, "
             "endpoint hardening, and local-first systems architecture across Windows and Linux environments."
         )
     if focus == "it_ops":
         return (
             "Enterprise IT and Systems Engineering professional combining hands-on endpoint administration, hardware/PCB root-cause diagnostics, "
             "and workflow automation across Microsoft 365, Dynamics 365 CRM, Active Directory, Power Automate, and Python. "
-            "Holds a Google Cybersecurity Professional Certificate and a B.A. in Mathematics."
+            "Holds an Associate's degree and a Google Cybersecurity Professional Certificate, with undergraduate coursework in Mathematics."
         )
     if focus == "ai_data":
         focus_skills = ", ".join(clean_matched[:4]) if len(clean_matched) >= 2 else "Python, FastAPI, TypeScript, SQL, and Playwright"
         return (
-            f"Software & Automation Engineer with a B.A. in Mathematics specializing in {focus_skills}. "
+            f"Software & Automation Engineer with an analytical Mathematics background specializing in {focus_skills}. "
             "Proven track record architecting AI-assisted workflow platforms, multi-source async data pipelines, "
             "quantitative trading engines, and automated Pytest/Playwright verification suites."
         )
@@ -874,18 +1010,18 @@ def _tailor_summary_for_job(
         return (
             "Full-Stack and Mobile Software Engineer experienced in Kotlin, Jetpack Compose, Android CameraX, Google ML Kit, "
             "Python (FastAPI), TypeScript, and React. Builds resilient, test-backed client and backend systems grounded in "
-            "a B.A. in Mathematics and hands-on hardware/device diagnostics."
+            "undergraduate Mathematics coursework and hands-on hardware/device diagnostics."
         )
 
     # Default SWE focus
     if len(clean_matched) >= 3:
         stack_highlight = ", ".join(clean_matched[:5])
         return (
-            f"Full-Stack Software Engineer with a B.A. in Mathematics building production-grade web applications, async APIs, "
+            f"Full-Stack Software Engineer with an analytical Mathematics background building production-grade web applications, async APIs, "
             f"and developer automation using {stack_highlight}. Combines end-to-end architecture and automated testing "
             "(Pytest, Playwright) with deep systems troubleshooting and Google Cybersecurity fundamentals."
         )
-    return base_summary
+    return sanitize_false_bachelor_claims(base_summary)
 
 
 def assemble_local_tailored_resume(

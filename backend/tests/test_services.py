@@ -1066,6 +1066,11 @@ University of Massachusetts Lowell, BA in Mathematics
     )
     assert "Veeam Software" in cover_md
     assert "JobPulse" in cover_md
+    assert "B.A." not in sec_md
+    assert "BA in Mathematics" not in sec_md
+    assert "B.A." not in cover_md
+    assert "Undergraduate Coursework in Mathematics (Credits toward Bachelor's)" in sec_md
+
 
 
 

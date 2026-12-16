@@ -93,7 +93,7 @@ I am writing to apply for the **{job_title}** role at {company}. With a backgrou
 
 {proof_md}
 
-Alongside software development, my enterprise diagnostic and workflow automation work—paired with a B.A. in Mathematics—has shaped a disciplined, root-cause approach to debugging, testing, and cross-functional collaboration.
+Alongside software development, my enterprise diagnostic and workflow automation work—paired with an Associate's degree and undergraduate coursework in Mathematics—has shaped a disciplined, root-cause approach to debugging, testing, and cross-functional collaboration.
 
 Thank you for your time and consideration. I look forward to discussing how my engineering experience can contribute to {company}'s upcoming goals.
 
@@ -295,8 +295,11 @@ async def generate_ai_document(
     active_key = api_key or resolved_key
 
     # Build a 100% factual baseline draft so LLMs tailor prose without inventing employers, dates, or degrees
-    factual_baseline = generate_offline_template(doc_type, job_data, profile_data, matched_skills, tone)
-    master_resume = (profile_data.get("master_resume_text") or "")[:4500]
+    from .hadoku_client import sanitize_false_bachelor_claims
+    factual_baseline = sanitize_false_bachelor_claims(
+        generate_offline_template(doc_type, job_data, profile_data, matched_skills, tone)
+    )
+    master_resume = sanitize_false_bachelor_claims((profile_data.get("master_resume_text") or "")[:4500])
     clean_skills = _clean_matched_skills(matched_skills, limit=8)
 
     prompt_text = (
@@ -304,9 +307,10 @@ async def generate_ai_document(
         f"Task: Produce a polished, recruiter-ready {doc_type.replace('_', ' ')} in clean Markdown for the target role below.\n"
         "Strict Guardrails:\n"
         "1. NEVER invent employers, job titles, dates, degrees, certifications, metrics, or technologies not evidenced in the Candidate Master Resume.\n"
-        "2. For resumes: use clean `## Section` headings (Professional Summary, Technical Skills, Technical Projects, Professional Experience, Education), `### Entry` subheadings, and `- ` bullet points. Never print debug labels like 'Targeted Summary (Role @ slug)' or duplicate stacked headings.\n"
-        "3. Tailor the summary and bullet emphasis toward the target job description while preserving 100% factual accuracy.\n"
-        "4. Return ONLY the clean Markdown document with no surrounding commentary or code fences.\n\n"
+        "2. CRITICAL EDUCATION RULE: The candidate does NOT hold a Bachelor's degree (no BA, B.A., BS, B.S., or Bachelor's). Their highest completed degree is an Associate's degree (Middlesex Community College), alongside undergraduate credits/coursework toward a Bachelor's in Mathematics at University of Massachusetts Lowell. NEVER claim or imply they hold a Bachelor's or Mathematics degree.\n"
+        "3. For resumes: use clean `## Section` headings (Professional Summary, Technical Skills, Technical Projects, Professional Experience, Education), `### Entry` subheadings, and `- ` bullet points. Never print debug labels like 'Targeted Summary (Role @ slug)' or duplicate stacked headings.\n"
+        "4. Tailor the summary and bullet emphasis toward the target job description while preserving 100% factual accuracy.\n"
+        "5. Return ONLY the clean Markdown document with no surrounding commentary or code fences.\n\n"
         f"Tone: {tone}\n"
         f"Target Role: {job_data.get('title')} at {job_data.get('company')}\n"
         f"Matched Skills: {', '.join(clean_skills)}\n"
@@ -328,7 +332,8 @@ async def generate_ai_document(
                 if res.status_code == 200:
                     gen = (res.json().get("response") or "").strip()
                     if gen:
-                        return re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", gen, flags=re.IGNORECASE).strip(), "ollama"
+                        cleaned = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", gen, flags=re.IGNORECASE).strip()
+                        return sanitize_false_bachelor_claims(cleaned), "ollama"
         except Exception as e:
             logger.warning(f"Ollama generation failed: {e}. Falling back to template.")
 
@@ -350,7 +355,7 @@ async def generate_ai_document(
                     generated = data["candidates"][0]["content"]["parts"][0]["text"].strip()
                     generated = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", generated, flags=re.IGNORECASE).strip()
                     if generated:
-                        return generated, "gemini"
+                        return sanitize_false_bachelor_claims(generated), "gemini"
         except Exception as e:
             logger.warning(f"Gemini API failed: {e}. Falling back to template.")
 
@@ -375,7 +380,7 @@ async def generate_ai_document(
                     generated = data["choices"][0]["message"]["content"].strip()
                     generated = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", generated, flags=re.IGNORECASE).strip()
                     if generated:
-                        return generated, "openai"
+                        return sanitize_false_bachelor_claims(generated), "openai"
         except Exception as e:
             logger.warning(f"OpenAI API failed: {e}. Falling back to template.")
 
@@ -403,7 +408,7 @@ async def generate_ai_document(
                     generated = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
                     generated = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", generated, flags=re.IGNORECASE).strip()
                     if generated:
-                        return generated, "anthropic"
+                        return sanitize_false_bachelor_claims(generated), "anthropic"
         except Exception as e:
             logger.warning(f"Anthropic API failed: {e}. Falling back to template.")
 

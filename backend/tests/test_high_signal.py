@@ -341,3 +341,121 @@ def test_analyst_and_tier_ii_it_ops_roles_included_across_scrapers():
     assert matches_query("tier 2 it operations analyst", "Tier II IT / Operations Analyst", "Acme", [], "ServiceNow and operations")
 
 
+def test_never_claims_bachelor_degree_in_answers_or_documents():
+    """Ensures no generated screening answer, resume, cover letter, or sanitizer ever claims a completed Bachelor's degree."""
+    from app.services.hadoku_client import sanitize_false_bachelor_claims
+    from app.services.question_answerer.engine import answer_single_question
+    from app.services.question_answerer.tailored_qa import (
+        generate_comprehensive_qa_bundle,
+        generate_tailored_answer_for_question,
+    )
+
+    profile = {
+        "full_name": "Justin Kilpatrick",
+        "title": "Software Engineer",
+        "summary": "Full-stack software engineer specializing in Python, TypeScript, React, FastAPI, and SQL.",
+        "master_resume_text": (
+            "TECHNICAL PROJECTS\n"
+            "JobPulse — Automated Career Platform (Python, FastAPI, React, TypeScript, SQLite)\n"
+            "Built an automated job discovery and ATS application assistant.\n\n"
+            "PROFESSIONAL EXPERIENCE\n"
+            "Hyperice | Watertown, MA\n"
+            "Product Service Technician | Nov 2025 - Present\n"
+            "Executed hardware diagnostics and workflow automation.\n\n"
+            "EDUCATION\n"
+            "Middlesex Community College, Associate in Liberal Studies\n"
+            "University of Massachusetts Lowell, Undergraduate Coursework in Mathematics (Credits toward Bachelor's)\n"
+        ),
+    }
+    job = {
+        "title": "Junior Data Analyst",
+        "company": "Acme Analytics",
+        "description": "Python, SQL, BI dashboards, and data pipelines.",
+    }
+
+    # 1. Motivation answer must mention Associate's + Mathematics coursework, never a completed Bachelor's or Mathematics degree
+    mot = generate_tailored_answer_for_question(
+        "Why are you interested in this role at Acme Analytics?",
+        job_data=job,
+        profile_data=profile,
+        candidate_skills=["Python", "SQL", "TypeScript"],
+        field_type="textarea",
+    )
+    mot_ans = mot["answer"].lower()
+    assert "mathematics degree" not in mot_ans
+    assert "ba in mathematics" not in mot_ans
+    assert "b.a." not in mot_ans
+    assert "bachelor" not in mot_ans
+    assert "associate's degree" in mot_ans
+    assert "coursework" in mot_ans
+
+    # 2. Direct Bachelor's degree screening checks must truthfully answer No (or explain Associate's + credits on open textareas)
+    assert (
+        answer_single_question(
+            "Do you hold a Bachelor's degree?",
+            job_data=job,
+            profile_data=profile,
+            candidate_skills=["Python"],
+            field_type="text",
+        )["answer"]
+        == "No"
+    )
+    assert (
+        generate_tailored_answer_for_question(
+            "Do you have a Bachelor's degree in Computer Science or a related field?",
+            job_data=job,
+            profile_data=profile,
+            options=["Yes", "No"],
+            field_type="radio",
+        )["answer"]
+        == "No"
+    )
+    open_bach = generate_tailored_answer_for_question(
+        "Do you possess a 4-year Bachelor's degree? If not, please describe your education.",
+        job_data=job,
+        profile_data=profile,
+        field_type="textarea",
+    )["answer"]
+    assert open_bach.startswith("No")
+    assert "Associate's degree" in open_bach
+    assert "credits toward a Bachelor's in Mathematics" in open_bach
+
+    # 3. Highest degree dropdown picks Associate's even when question mentions Bachelor's
+    deg_opt = generate_tailored_answer_for_question(
+        "Highest degree earned (High School, Associate's, Bachelor's, Master's)",
+        job_data=job,
+        profile_data=profile,
+        options=["High School", "Associate's Degree", "Bachelor's Degree", "Master's Degree"],
+        field_type="select",
+    )["answer"]
+    assert deg_opt == "Associate's Degree"
+
+    # 4. Sanitizer scrubs false claims while preserving legitimate denials and 'credits toward a Bachelor's'
+    dirty = (
+        "I hold a Bachelor's degree and a B.A. in Mathematics, and my Mathematics degree from UMass Lowell prepared me well."
+    )
+    cleaned = sanitize_false_bachelor_claims(dirty)
+    assert "B.A." not in cleaned
+    assert "Mathematics degree" not in cleaned
+    assert "hold a Bachelor's" not in cleaned
+    assert "hold an Associate's degree" in cleaned
+
+    truthful = (
+        "I do not hold a Bachelor's degree; I earned an Associate's degree and completed credits toward a Bachelor's in Mathematics."
+    )
+    assert sanitize_false_bachelor_claims(truthful) == truthful
+
+    # 5. Full Q&A bundle never emits a false Bachelor's claim even if legacy app_kit contains one
+    bundle = generate_comprehensive_qa_bundle(
+        job_data=job,
+        profile_data=profile,
+        candidate_skills=["Python", "SQL"],
+        app_kit={"why_hook": "With a B.A. in Mathematics and my Mathematics degree from UMass Lowell, I love data."},
+    )
+    for item in bundle:
+        a = item.get("answer") or ""
+        assert "B.A." not in a
+        assert "Mathematics degree" not in a
+
+
+

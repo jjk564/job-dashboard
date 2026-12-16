@@ -7,6 +7,7 @@ import httpx
 from .packet_exporter import BASE_DIR
 from .profile_helpers import _extract_current_company, _match_option
 from .engine import answer_single_question
+from ..hadoku_client import sanitize_false_bachelor_claims
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,8 @@ def generate_comprehensive_qa_bundle(
             )
             if ans_item.get("matched_project"):
                 used_projects.add(ans_item["matched_project"])
+        if isinstance(ans_item.get("answer"), str) and ans_item["answer"]:
+            ans_item["answer"] = sanitize_false_bachelor_claims(ans_item["answer"])
         bundle.append(ans_item)
 
     return bundle
@@ -317,20 +320,23 @@ def _extract_resume_evidence(
                 elif cur_item:
                     cur_item["lines"].append(ln)
             elif section == "education":
-                education_lines.append(ln)
+                education_lines.append(sanitize_false_bachelor_claims(ln))
             elif section == "certs":
                 cert_lines.append(ln)
         _flush()
 
-    corpus_lower = f"{resume}\n{summary}\n{' '.join(skill_names)}".lower()
+    clean_resume = sanitize_false_bachelor_claims(resume)
+    clean_summary = sanitize_false_bachelor_claims(summary)
+    corpus_lower = f"{clean_resume}\n{clean_summary}\n{' '.join(skill_names)}".lower()
     return {
         "title": title,
-        "summary": summary,
+        "summary": clean_summary,
         "current_company": current_company,
         "skills": skill_names,
         "projects": projects,
         "roles": roles,
-        "education": "; ".join(education_lines[:2]) or "BA in Mathematics from University of Massachusetts Lowell",
+        "education": "; ".join(education_lines[:2])
+        or "Associates in Liberal Studies from Middlesex Community College; undergraduate coursework toward a Bachelor's in Mathematics at University of Massachusetts Lowell",
         "certifications": "; ".join(cert_lines[:2]),
         "corpus_lower": corpus_lower,
     }
@@ -559,6 +565,48 @@ def generate_tailored_answer_for_question(
         and any(re.search(r"\bno\b", o.lower()) for o in options)
     )
 
+    # Check if asking about a completed Bachelor's / 4-year degree (candidate holds an Associate's + credits toward a Bachelor's in Mathematics)
+    asks_bachelor_degree = bool(
+        re.search(r"\bbachelor'?s?\b|\bb\.?s\.?\s+degree\b|\bb\.?a\.?\s+degree\b|\b(?:4|four)[\s-]year\s+degree\b", q_low)
+        and not any(
+            k in q_low
+            for k in (
+                "associate", "or equivalent", "or related experience", "or experience",
+                "credits", "coursework", "pursuing", "in progress",
+            )
+        )
+    )
+    if asks_bachelor_degree:
+        if options:
+            assoc_opt = _match_option(
+                options,
+                [
+                    "associates / technical degree", "associate's / technical degree",
+                    "associate's degree", "associates degree", "associate degree",
+                    "associate of arts", "associate of science", "associates", "associate's",
+                    "associate", "2-year", "some college",
+                ],
+            )
+            if assoc_opt:
+                return {"question": q_raw, "answer": assoc_opt, "category": "education", "confidence": "ai_draft", "source": "resume_synthesizer"}
+            no_opt = _match_option(options, ["no", "none", "not applicable", "n/a", "0"])
+            if no_opt:
+                return {"question": q_raw, "answer": no_opt, "category": "education", "confidence": "ai_draft", "source": "resume_synthesizer"}
+        if ftype == "textarea":
+            bachelor_clarification = _truncate_cleanly(
+                "No — my highest completed degree is an Associate's degree in Liberal Studies from Middlesex Community College, "
+                "and I have completed undergraduate credits toward a Bachelor's in Mathematics at the University of Massachusetts Lowell.",
+                max_length,
+            )
+            return {
+                "question": q_raw,
+                "answer": bachelor_clarification,
+                "category": "education",
+                "confidence": "ai_draft",
+                "source": "resume_synthesizer",
+            }
+        return {"question": q_raw, "answer": "No", "category": "education", "confidence": "ai_draft", "source": "resume_synthesizer"}
+
     # Check if asking about credentials/degrees NOT in resume
     asks_unheld_cred = any(re.search(pat, q_low) for pat in _UNHELD_CREDENTIAL_PATTERNS)
     if asks_unheld_cred:
@@ -633,7 +681,7 @@ def generate_tailored_answer_for_question(
                     best_opt = opt
             if best_opt and best_score >= 2:
                 return {"question": q_raw, "answer": best_opt, "category": "screening", "confidence": "ai_draft", "source": "resume_synthesizer"}
-            fallback_opt = _match_option(options, ["other", "intermediate", "yes", "bachelor", "united states"])
+            fallback_opt = _match_option(options, ["other", "intermediate", "yes", "associate", "united states"])
             if fallback_opt:
                 return {"question": q_raw, "answer": fallback_opt, "category": "screening", "confidence": "ai_draft", "source": "resume_synthesizer"}
 
@@ -749,7 +797,7 @@ def generate_tailored_answer_for_question(
             ans = (
                 f"I'm excited about the {job_title} role at {company} because it aligns directly with the full-stack and automation systems I enjoy building most. "
                 f"For example, in {pname}" + (f" ({stack})" if stack else "") + f", I {first_b[0].lower() + first_b[1:]}. "
-                f"Combining that end-to-end engineering background with my operational workflow experience at {ev['current_company'] or 'Hyperice'} and my Mathematics degree from UMass Lowell, "
+                f"Combining that end-to-end engineering background with my operational workflow experience at {ev['current_company'] or 'Hyperice'} and my Associate's degree alongside undergraduate Mathematics coursework at UMass Lowell, "
                 f"I'm eager to contribute reliable, high-impact software to {company}'s team."
             )
         else:
@@ -798,7 +846,7 @@ def generate_tailored_answer_for_question(
                 f"I'm ready to bring this disciplined, user-focused approach to the {job_title} role at {company}."
             )
 
-    ans = _truncate_cleanly(ans, max_length)
+    ans = _truncate_cleanly(sanitize_false_bachelor_claims(ans), max_length)
 
     return {
         "question": q_raw,
@@ -888,18 +936,21 @@ async def _call_llm_for_answers(
     if not provider or not fields_spec:
         return ({}, "")
 
-    resume_excerpt = (profile_data.get("master_resume_text") or profile_data.get("summary") or "")[:4500]
+    resume_excerpt = sanitize_false_bachelor_claims(
+        (profile_data.get("master_resume_text") or profile_data.get("summary") or "")[:4500]
+    )
     prompt = (
         "You are helping a real job applicant answer screening questions on a job application.\n"
         "Strict Rules:\n"
         "1. Stay 100% truthful to the candidate's resume below. Never invent employers, degrees, credentials, or experience.\n"
-        "2. Answer EVERY sub-part of multi-part questions directly (e.g., if asked 'Android and/or iOS? Which platform and what did you build?', explicitly state Android only, note no iOS yet, and cite the SnoozeShield Android project with its real stack).\n"
-        "3. Cite specific, concrete projects and roles from the resume that best match EACH individual question. Never repeat the same project or boilerplate phrasing across multiple questions.\n"
-        "4. If `options` is provided, return ONE exact string copied verbatim from `options`.\n"
-        "5. If `max_length` is provided, strictly stay under `max_length` characters.\n"
-        "6. For open-ended textareas without a tight `max_length`, write 3–4 crisp, natural, first-person sentences.\n"
-        "7. For NDA / non-compete / restrictive covenant questions, answer No.\n"
-        "8. Return ONLY a valid JSON object mapping each field `id` to its string answer.\n\n"
+        "2. CRITICAL EDUCATION RULE: The candidate does NOT hold a Bachelor's degree. Their highest completed degree is an Associate's degree (Middlesex Community College), plus undergraduate credits/coursework toward a Bachelor's in Mathematics at University of Massachusetts Lowell. NEVER claim or imply they have a Bachelor's degree, BA, B.A., BS, B.S., or Mathematics degree.\n"
+        "3. Answer EVERY sub-part of multi-part questions directly (e.g., if asked 'Android and/or iOS? Which platform and what did you build?', explicitly state Android only, note no iOS yet, and cite the SnoozeShield Android project with its real stack).\n"
+        "4. Cite specific, concrete projects and roles from the resume that best match EACH individual question. Never repeat the same project or boilerplate phrasing across multiple questions.\n"
+        "5. If `options` is provided, return ONE exact string copied verbatim from `options`.\n"
+        "6. If `max_length` is provided, strictly stay under `max_length` characters.\n"
+        "7. For open-ended textareas without a tight `max_length`, write 3–4 crisp, natural, first-person sentences.\n"
+        "8. For NDA / non-compete / restrictive covenant questions, answer No.\n"
+        "9. Return ONLY a valid JSON object mapping each field `id` to its string answer.\n\n"
         f"Target Role: {job_data.get('title')} at {job_data.get('company')}\n"
         f"Job Description: {(job_data.get('description') or '')[:1800]}\n"
         f"Candidate Resume:\n{resume_excerpt}\n\n"
@@ -1046,7 +1097,7 @@ async def generate_answers_for_unanswered_fields(
                 if matched:
                     ans_str = matched
             else:
-                ans_str = _truncate_cleanly(ans_str, max_len)
+                ans_str = _truncate_cleanly(sanitize_false_bachelor_claims(ans_str), max_len)
             out.append({
                 "id": fid,
                 "label": lbl,
